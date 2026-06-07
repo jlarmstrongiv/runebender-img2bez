@@ -30,7 +30,7 @@ const SHORT_SECTION_THRESHOLD: f64 = 100.0;
 
 /// Permissive straightness tolerance (as fraction of chord length) for
 /// sections shorter than `SHORT_SECTION_THRESHOLD`.
-const SHORT_SECTION_TOLERANCE: f64 = 0.07;
+const SHORT_SECTION_TOLERANCE: f64 = 0.04;
 
 /// Chord length above which a curved section is split at its maximum-deviation
 /// vertex. Prevents single cubics from being forced to represent large S-curves
@@ -92,7 +92,7 @@ const TAN_40_DEG: f64 = 0.839;
 /// Parameters for curve generation.
 pub struct CurveParams {
     /// Maximum alpha for smooth curves. Vertices with alpha >= this
-    /// are corners. Default: 0.80.
+    /// are corners. Default: 0.80. (Only used when smooth_only=false.)
     pub alphamax: f64,
     /// Curve fitting accuracy (in pixel-corner coordinates).
     /// Smaller = more points, closer fit. ~0.5 is good for type.
@@ -101,6 +101,11 @@ pub struct CurveParams {
     /// before curve fitting. Removes pixel staircase noise.
     /// 0 = no smoothing. 3 = good default.
     pub smooth_iterations: usize,
+    /// If true, use experimental smooth-only pipeline: all on-curve points
+    /// are smooth, placed at extrema, with H/V handles. No corner detection.
+    pub smooth_only: bool,
+    /// If true, fit the whole polygon with kurbo's global optimizer.
+    pub global_fit: bool,
 }
 
 impl Default for CurveParams {
@@ -109,6 +114,8 @@ impl Default for CurveParams {
             alphamax: 0.80,
             accuracy: 0.5,
             smooth_iterations: 3,
+            smooth_only: false,
+            global_fit: false,
         }
     }
 }
@@ -272,6 +279,11 @@ pub fn polygon_to_bezpath(poly: &Polygon, params: &CurveParams) -> BezPath {
         return path;
     }
 
+    // Fit the whole polygon using kurbo's global optimizer.
+    if params.global_fit || std::env::var("IMG2BEZ_DEBUG_FIT_OPT").is_ok() {
+        return fit_smooth_closed(v, params.accuracy);
+    }
+
     // Compute alpha for each vertex.
     let alphas: Vec<f64> = (0..m)
         .map(|j| {
@@ -391,9 +403,9 @@ pub fn polygon_to_bezpath(poly: &Polygon, params: &CurveParams) -> BezPath {
             // permissive absolute tolerance. Bitmap tracing creates small
             // curved artifacts at junctions that should be straight lines.
             let line_tol = if seg_len < SHORT_SECTION_THRESHOLD {
-                (seg_len * SHORT_SECTION_TOLERANCE).max(3.0)
+                (seg_len * SHORT_SECTION_TOLERANCE).max(2.0)
             } else {
-                (seg_len * 0.04).max(3.0)
+                (seg_len * 0.04).max(2.0)
             };
             let is_line = max_dev <= line_tol;
             if debug_splits {

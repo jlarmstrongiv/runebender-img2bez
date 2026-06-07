@@ -40,11 +40,11 @@ struct Cli {
     chamfer: f64,
 
     /// Curve fitting accuracy in font units
-    #[arg(long, default_value = "4.0")]
+    #[arg(long, default_value = "2.0")]
     accuracy: f64,
 
     /// Polygon smoothing iterations before curve fitting (0 = off)
-    #[arg(long, default_value = "1")]
+    #[arg(long, default_value = "0")]
     smooth: usize,
 
     /// Corner detection sensitivity (0.0–1.34)
@@ -72,6 +72,18 @@ struct Cli {
     /// Reference .glif file for quality evaluation
     #[arg(long)]
     reference: Option<PathBuf>,
+
+    /// Use experimental smooth-only tracing instead of corner-aware tracing
+    #[arg(long)]
+    smooth_only: bool,
+
+    /// Disable smooth-only tracing (kept for compatibility with local experiments)
+    #[arg(long)]
+    no_smooth_only: bool,
+
+    /// Use global curve fitting for better visual silhouette fidelity
+    #[arg(long)]
+    global_fit: bool,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -100,6 +112,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             None => img2bez::ThresholdMethod::Otsu,
         },
         codepoints,
+        smooth_only: cli.smooth_only && !cli.no_smooth_only,
+        global_fit: cli.global_fit,
         verbose: true,
         ..TracingConfig::default()
     };

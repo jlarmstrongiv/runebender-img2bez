@@ -70,12 +70,14 @@ img2bez --input glyph.png \
 | `--target-height` | 1000 | Target height in font units (ascender - descender) |
 | `--y-offset` | 0 | Y offset after scaling (typically the descender) |
 | `--grid` | 0 | Grid size for coordinate snapping (0 = off) |
-| `--accuracy` | 4.0 | Curve fitting accuracy in font units (smaller = tighter) |
+| `--accuracy` | 2.0 | Curve fitting accuracy in font units (smaller = tighter) |
 | `--alphamax` | 1.0 | Corner detection (0.6-0.8 for geometric type, 1.0 for organic) |
-| `--smooth` | 3 | Polygon smoothing iterations (0 = off) |
+| `--smooth` | 0 | Polygon smoothing iterations (0 = off) |
 | `--chamfer` | 0 | Chamfer size (0 = off) |
 | `--threshold` | Otsu | Fixed brightness threshold (0-255), overrides Otsu |
 | `--invert` | false | Invert image before tracing |
+| `--smooth-only` | false | Use experimental extrema-only smooth curve fitting |
+| `--global-fit` | false | Use global curve fitting for better visual silhouette fidelity |
 | `--reference` | — | Reference `.glif` for quality evaluation |
 
 ## Library usage

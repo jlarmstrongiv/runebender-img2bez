@@ -8,6 +8,7 @@
 pub mod curve;
 pub mod decompose;
 pub mod polygon;
+pub mod smooth_fit;
 
 use image::GrayImage;
 use kurbo::{Affine, BezPath, Vec2};
@@ -74,6 +75,8 @@ pub fn trace(gray: &GrayImage, config: &TracingConfig) -> Vec<BezPath> {
         alphamax: config.alphamax,
         accuracy: config.fit_accuracy / scale,
         smooth_iterations: config.smooth_iterations,
+        smooth_only: config.smooth_only,
+        global_fit: config.global_fit,
     };
     let transform =
         Affine::scale(scale) * Affine::translate(Vec2::new(0.0, config.y_offset / scale));
@@ -81,7 +84,11 @@ pub fn trace(gray: &GrayImage, config: &TracingConfig) -> Vec<BezPath> {
     let paths: Vec<BezPath> = polygons
         .par_iter()
         .map(|poly| {
-            let mut path = curve::polygon_to_bezpath(poly, &params);
+            let mut path = if params.smooth_only {
+                smooth_fit::polygon_to_smooth_bezpath(poly, params.accuracy)
+            } else {
+                curve::polygon_to_bezpath(poly, &params)
+            };
             path.apply_affine(transform);
             path
         })

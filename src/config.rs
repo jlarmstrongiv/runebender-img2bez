@@ -27,7 +27,7 @@ pub struct TracingConfig {
     // -- Curve fitting --
     /// Accuracy for kurbo fit_to_bezpath_opt (Frechet distance tolerance
     /// in font units). Smaller = more points, closer fit.
-    /// 4.0 is good for type design (clean curves, few points).
+    /// 2.0 is good for type design (cleaner curves without excessive points).
     pub fit_accuracy: f64,
     /// Smoothing iterations applied to polyline points before curve fitting.
     /// Removes pixel staircase noise. 0 = no smoothing.
@@ -65,6 +65,16 @@ pub struct TracingConfig {
     /// Unicode codepoints to assign (used by output backends).
     pub codepoints: Vec<char>,
 
+    // -- Tracing mode --
+    /// If true, use experimental smooth-only curve fitting: all on-curve
+    /// points are smooth, placed at extrema, with H/V handles.
+    /// If false (default), use the corner-aware pipeline.
+    pub smooth_only: bool,
+    /// If true, fit each polygon contour with kurbo's global optimizer.
+    /// This favors visual silhouette fidelity over preserving explicit
+    /// straight-line sections.
+    pub global_fit: bool,
+
     // -- Diagnostics --
     /// Print progress to stderr. Libraries default to `false`;
     /// set `true` in CLI binaries to restore step-by-step output.
@@ -86,8 +96,8 @@ impl Default for TracingConfig {
             threshold: ThresholdMethod::Otsu, // adaptive, works for most scans
             invert: false,
             min_contour_area: 100.0, // ~10×10 px: filters dust/noise
-            fit_accuracy: 4.0,       // font units; 2–4 is good for type
-            smooth_iterations: 1,    // removes pixel staircase; >1 blurs chamfer corners
+            fit_accuracy: 2.0,       // font units; 2 keeps complex joins closer
+            smooth_iterations: 0,    // smoothing can turn curved joins into false lines
             alphamax: 0.80,          // ~45° corner threshold; 0.6 for geometric type
             grid: 2,                 // snap on-curve points to even integers (power-of-2 grid)
             fix_direction: true,     // required for correct font rendering
@@ -99,6 +109,8 @@ impl Default for TracingConfig {
             target_height: 1088.0,   // ascender - descender: 832 - (-256) = 1088
             y_offset: -256.0,        // descender: aligns baseline at y=0
             codepoints: vec![],
+            smooth_only: false,
+            global_fit: false,
             verbose: false,
         }
     }
