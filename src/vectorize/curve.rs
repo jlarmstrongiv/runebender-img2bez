@@ -110,10 +110,29 @@ const HV_LINE_SNAP_RATIO: f64 = 0.05;
 /// line segments into a single line.
 const COLLINEAR_MERGE_TOLERANCE: f64 = 1.5;
 
-/// tan(40deg) — threshold for snapping tangent vectors to H/V. If the
-/// minor component is less than this fraction of the major component,
-/// the tangent is within 40deg of an axis and gets snapped.
+/// tan(40deg) — threshold for snapping tangent vectors to H/V. Candidate
+/// fitting still rejects a snapped tangent if it diverges materially from
+/// the source outline.
 const TAN_40_DEG: f64 = 0.839;
+
+/// Minimum error improvement required before using an unsnapped diagonal
+/// tangent candidate. Keeps H/V type-design handles unless the raster outline
+/// clearly says the segment wants a diagonal handle.
+const DIAGONAL_TANGENT_MIN_GAIN: f64 = 16.0;
+const DIAGONAL_TANGENT_REL_GAIN: f64 = 0.06;
+
+/// Secondary, narrower escape hatch for diagonal handles. This catches cases
+/// where an H/V snap is typographically wrong but the absolute error gain is
+/// not large enough for the broad structural gate above.
+const DIAGONAL_TANGENT_CLEAN_GAIN: f64 = 4.0;
+const DIAGONAL_TANGENT_CLEAN_GAIN_REL: f64 = 0.02;
+const DIAGONAL_TANGENT_CLEAN_MAX_ERR: f64 = 2.0;
+
+/// Minimum handle length, as a fraction of chord, for artificial validation
+/// split points that are supposed to preserve smooth continuity. Without this,
+/// a child cubic can satisfy tangent direction with an almost-zero handle,
+/// producing a visible bump even though the on-curve point is smooth.
+const CONTINUITY_MIN_HANDLE_RATIO: f64 = 0.22;
 
 /// Parameters for curve generation.
 pub struct CurveParams {
@@ -393,8 +412,8 @@ pub fn polygon_to_bezpath_with_diagnostics(
                 "extremum"
             };
             eprintln!(
-                "    split[{}] = ({:.1}, {:.1})  [{}]",
-                si, v[si].0, v[si].1, label
+                "    split[{}] = ({:.1}, {:.1})  [{} alpha={:.3}]",
+                si, v[si].0, v[si].1, label, alphas[si]
             );
         }
         eprintln!("===");
@@ -1004,63 +1023,61 @@ fn fit_single_cubic(
         }
     };
 
-    // Snap tangents to H/V if within threshold.
-    let u0 = snap_tangent_hv(u0_raw);
-    let u1 = snap_tangent_hv(u1_raw);
-
     // Optimize handle lengths to best fit the raw (unsmoothed)
     // polyline. Grid search over (sa, sb) scale factors, then
     // multi-pass refinement. Minimizes Hausdorff distance.
     let chord = ((p3.x - p0.x).powi(2) + (p3.y - p0.y).powi(2)).sqrt();
-
-    // Coarse grid: 0.10 to 0.70 in steps of 0.075
-    let (mut best_sa, mut best_sb, mut best_err) = grid_search_handles(
+    let u0_snap = if t0_override.is_some() {
+        u0_raw
+    } else {
+        snap_tangent_hv(u0_raw)
+    };
+    let u1_snap = if t1_override.is_some() {
+        u1_raw
+    } else {
+        snap_tangent_hv(u1_raw)
+    };
+    let min_start_handle = if t0_override.is_some() {
+        CONTINUITY_MIN_HANDLE_RATIO
+    } else {
+        0.05
+    };
+    let min_end_handle = if t1_override.is_some() {
+        CONTINUITY_MIN_HANDLE_RATIO
+    } else {
+        0.05
+    };
+    let snapped = fit_cubic_candidate(
         p0,
-        u0,
+        u0_snap,
         p3,
-        u1,
+        u1_snap,
         chord,
         raw_points,
-        0.10,
-        0.70,
-        0.10,
-        0.70,
-        0.075,
-        0.33,
-        0.33,
-        f64::MAX,
+        min_start_handle,
+        min_end_handle,
     );
+    let mut best = snapped;
 
-    // Three-pass refinement: medium, fine, ultra-fine
-    for &(step, range) in &[(0.008, 0.05), (0.002, 0.012), (0.0005, 0.003)] {
-        (best_sa, best_sb, best_err) = grid_search_handles(
+    for (u0, u1) in tangent_candidates(u0_raw, u0_snap, u1_raw, u1_snap) {
+        let candidate = fit_cubic_candidate(
             p0,
             u0,
             p3,
             u1,
             chord,
             raw_points,
-            (best_sa - range).max(0.05),
-            (best_sa + range).min(0.80),
-            (best_sb - range).max(0.05),
-            (best_sb + range).min(0.80),
-            step,
-            best_sa,
-            best_sb,
-            best_err,
+            min_start_handle,
+            min_end_handle,
         );
+        if diagonal_candidate_wins(snapped.err, candidate.err, chord) && candidate.err < best.err {
+            best = candidate;
+        }
     }
 
-    // Build final control points and apply magic triangle clamping.
-    let a = chord * best_sa;
-    let b = chord * best_sb;
-    let mut cp1 = Point::new(p0.x + u0.x * a, p0.y + u0.y * a);
-    let mut cp2 = Point::new(p3.x - u1.x * b, p3.y - u1.y * b);
-    clamp_to_magic_triangle(p0, &mut cp1, &mut cp2, p3);
-
     if std::env::var("IMG2BEZ_DEBUG_FIT").is_ok() {
-        let h1 = ((cp1.x - p0.x).powi(2) + (cp1.y - p0.y).powi(2)).sqrt();
-        let h2 = ((cp2.x - p3.x).powi(2) + (cp2.y - p3.y).powi(2)).sqrt();
+        let h1 = ((best.cp1.x - p0.x).powi(2) + (best.cp1.y - p0.y).powi(2)).sqrt();
+        let h2 = ((best.cp2.x - p3.x).powi(2) + (best.cp2.y - p3.y).powi(2)).sqrt();
         let ratio = if h1.min(h2) > 1e-6 {
             h1.max(h2) / h1.min(h2)
         } else {
@@ -1072,11 +1089,15 @@ fn fit_single_cubic(
         );
         eprintln!(
             "    u0=({:.3},{:.3}) u1=({:.3},{:.3})",
-            u0.x, u0.y, u1.x, u1.y
+            best.u0.x, best.u0.y, best.u1.x, best.u1.y
+        );
+        eprintln!(
+            "    raw=({:.3},{:.3})/({:.3},{:.3}) snap=({:.3},{:.3})/({:.3},{:.3})",
+            u0_raw.x, u0_raw.y, u1_raw.x, u1_raw.y, u0_snap.x, u0_snap.y, u1_snap.x, u1_snap.y,
         );
         eprintln!(
             "    sa={:.4} sb={:.4} ratio={:.2} err={:.2}",
-            best_sa, best_sb, ratio, best_err,
+            best.sa, best.sb, ratio, best.err,
         );
         eprintln!(
             "    h1={:.1} ({:.0}%) h2={:.1} ({:.0}%)",
@@ -1089,8 +1110,129 @@ fn fit_single_cubic(
 
     let mut path = BezPath::new();
     path.move_to(p0);
-    path.curve_to(cp1, cp2, p3);
+    path.curve_to(best.cp1, best.cp2, p3);
     path
+}
+
+#[derive(Clone, Copy)]
+struct CubicCandidate {
+    u0: Point,
+    u1: Point,
+    cp1: Point,
+    cp2: Point,
+    sa: f64,
+    sb: f64,
+    err: f64,
+}
+
+fn fit_cubic_candidate(
+    p0: Point,
+    u0: Point,
+    p3: Point,
+    u1: Point,
+    chord: f64,
+    raw_points: &[(f64, f64)],
+    min_start_handle: f64,
+    min_end_handle: f64,
+) -> CubicCandidate {
+    // Coarse grid: 0.10 to 0.70 in steps of 0.075
+    let (mut best_sa, mut best_sb, mut best_err) = grid_search_handles(
+        p0,
+        u0,
+        p3,
+        u1,
+        chord,
+        raw_points,
+        min_start_handle.max(0.10),
+        0.70,
+        min_end_handle.max(0.10),
+        0.70,
+        0.075,
+        0.33_f64.max(min_start_handle),
+        0.33_f64.max(min_end_handle),
+        f64::MAX,
+    );
+
+    // Three-pass refinement: medium, fine, ultra-fine
+    for &(step, range) in &[(0.008, 0.05), (0.002, 0.012), (0.0005, 0.003)] {
+        (best_sa, best_sb, best_err) = grid_search_handles(
+            p0,
+            u0,
+            p3,
+            u1,
+            chord,
+            raw_points,
+            (best_sa - range).max(min_start_handle),
+            (best_sa + range).min(0.80),
+            (best_sb - range).max(min_end_handle),
+            (best_sb + range).min(0.80),
+            step,
+            best_sa,
+            best_sb,
+            best_err,
+        );
+    }
+
+    let a = chord * best_sa;
+    let b = chord * best_sb;
+    let mut cp1 = Point::new(p0.x + u0.x * a, p0.y + u0.y * a);
+    let mut cp2 = Point::new(p3.x - u1.x * b, p3.y - u1.y * b);
+    clamp_to_magic_triangle(p0, &mut cp1, &mut cp2, p3);
+    let err = cubic_fit_error(p0, cp1, cp2, p3, raw_points);
+
+    CubicCandidate {
+        u0,
+        u1,
+        cp1,
+        cp2,
+        sa: best_sa,
+        sb: best_sb,
+        err,
+    }
+}
+
+fn tangent_candidates(
+    u0_raw: Point,
+    u0_snap: Point,
+    u1_raw: Point,
+    u1_snap: Point,
+) -> Vec<(Point, Point)> {
+    let mut starts = vec![u0_snap];
+    if !same_tangent(u0_raw, u0_snap) {
+        starts.push(u0_raw);
+    }
+    let mut ends = vec![u1_snap];
+    if !same_tangent(u1_raw, u1_snap) {
+        ends.push(u1_raw);
+    }
+
+    let mut candidates = Vec::new();
+    for &u0 in &starts {
+        for &u1 in &ends {
+            if same_tangent(u0, u0_snap) && same_tangent(u1, u1_snap) {
+                continue;
+            }
+            candidates.push((u0, u1));
+        }
+    }
+    candidates
+}
+
+fn diagonal_candidate_wins(snapped_err: f64, candidate_err: f64, chord: f64) -> bool {
+    let strong_gain = snapped_err - candidate_err
+        >= DIAGONAL_TANGENT_MIN_GAIN.max(chord * DIAGONAL_TANGENT_REL_GAIN);
+    let clean_gain = snapped_err - candidate_err
+        >= DIAGONAL_TANGENT_CLEAN_GAIN.max(chord * DIAGONAL_TANGENT_CLEAN_GAIN_REL)
+        && candidate_err <= DIAGONAL_TANGENT_CLEAN_MAX_ERR;
+    strong_gain || clean_gain
+}
+
+fn same_tangent(a: Point, b: Point) -> bool {
+    (a.x - b.x).abs() < 1e-6 && (a.y - b.y).abs() < 1e-6
+}
+
+fn cubic_fit_error(p0: Point, p1: Point, p2: Point, p3: Point, raw_points: &[(f64, f64)]) -> f64 {
+    symmetric_cubic_deviation(p0, p1, p2, p3, raw_points).0
 }
 
 /// Fit a section, then validate the final cubic geometry.
@@ -1103,7 +1245,17 @@ fn fit_validated_cubic_section(
     raw_points: &[(f64, f64)],
     depth: usize,
 ) -> (BezPath, TraceDiagnostics) {
-    let path = fit_single_cubic(points, raw_points, None, None);
+    fit_validated_cubic_section_with_tangents(points, raw_points, depth, None, None)
+}
+
+fn fit_validated_cubic_section_with_tangents(
+    points: &[(f64, f64)],
+    raw_points: &[(f64, f64)],
+    depth: usize,
+    t0_override: Option<Point>,
+    t1_override: Option<Point>,
+) -> (BezPath, TraceDiagnostics) {
+    let path = fit_single_cubic(points, raw_points, t0_override, t1_override);
     let Some((p0, p1, p2, p3)) = single_cubic_from_path(&path) else {
         return (path, TraceDiagnostics::default());
     };
@@ -1142,15 +1294,20 @@ fn fit_validated_cubic_section(
             && split_index > 1
             && split_index + 2 < raw_points.len()
         {
+            let split_tangent = estimate_split_tangent(points, split_index);
             let (left_path, left_diagnostics) = fit_validated_split_child(
                 &points[..=split_index],
                 &raw_points[..=split_index],
                 depth + 1,
+                t0_override,
+                split_tangent,
             );
             let (right_path, right_diagnostics) = fit_validated_split_child(
                 &points[split_index..],
                 &raw_points[split_index..],
                 depth + 1,
+                split_tangent,
+                t1_override,
             );
 
             let mut diagnostics = TraceDiagnostics {
@@ -1175,8 +1332,10 @@ fn fit_validated_split_child(
     points: &[(f64, f64)],
     raw_points: &[(f64, f64)],
     depth: usize,
+    t0_override: Option<Point>,
+    t1_override: Option<Point>,
 ) -> (BezPath, TraceDiagnostics) {
-    if section_should_be_line(points) {
+    if t0_override.is_none() && t1_override.is_none() && section_should_be_line(points) {
         let first = points[0];
         let last = points[points.len() - 1];
         let mut path = BezPath::new();
@@ -1184,7 +1343,23 @@ fn fit_validated_split_child(
         path.line_to(Point::new(last.0, last.1));
         return (path, TraceDiagnostics::default());
     }
-    fit_validated_cubic_section(points, raw_points, depth)
+    fit_validated_cubic_section_with_tangents(points, raw_points, depth, t0_override, t1_override)
+}
+
+fn estimate_split_tangent(points: &[(f64, f64)], split_index: usize) -> Option<Point> {
+    if split_index == 0 || split_index + 1 >= points.len() {
+        return None;
+    }
+    let before = points[split_index - 1];
+    let after = points[split_index + 1];
+    let dx = after.0 - before.0;
+    let dy = after.1 - before.1;
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < 1e-10 {
+        None
+    } else {
+        Some(Point::new(dx / len, dy / len))
+    }
 }
 
 fn section_should_be_line(points: &[(f64, f64)]) -> bool {
@@ -1694,8 +1869,8 @@ fn estimate_tangent(points: &[(f64, f64)], from_start: bool) -> Option<Point> {
 /// major component, the tangent is within 40° of an axis — snap it.
 /// This ensures handles point H/V at extrema and curve-to-line junctions,
 /// matching type-design convention (ohnotype.co/blog/drawing-vectors).
-/// 40° is aggressive but appropriate: in type design, nearly all handles
-/// should be H/V; genuinely diagonal handles are rare (mainly inflections).
+/// Candidate fitting still rejects a snapped tangent when symmetric outline
+/// deviation shows that the raster wants a diagonal handle.
 fn snap_tangent_hv(u: Point) -> Point {
     let ax = u.x.abs();
     let ay = u.y.abs();

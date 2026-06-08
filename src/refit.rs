@@ -84,16 +84,12 @@ pub fn refit(
 
 /// Match each existing contour to the closest target contour by
 /// centroid proximity.
-fn match_contours(
-    existing: &[BezPath],
-    targets: &[BezPath],
-) -> Vec<Option<usize>> {
+fn match_contours(existing: &[BezPath], targets: &[BezPath]) -> Vec<Option<usize>> {
     if targets.is_empty() {
         return vec![None; existing.len()];
     }
 
-    let target_centroids: Vec<Point> =
-        targets.iter().map(path_centroid).collect();
+    let target_centroids: Vec<Point> = targets.iter().map(path_centroid).collect();
 
     existing
         .iter()
@@ -105,8 +101,7 @@ fn match_contours(
                 .min_by(|(_, a), (_, b)| {
                     let da = (ec - **a).hypot2();
                     let db = (ec - **b).hypot2();
-                    da.partial_cmp(&db)
-                        .unwrap_or(std::cmp::Ordering::Equal)
+                    da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
                 })
                 .map(|(idx, _)| idx)
         })
@@ -151,10 +146,7 @@ fn path_centroid(path: &BezPath) -> Point {
 ///
 /// Off-curve control points are adjusted via a similarity transform
 /// that preserves their position relative to the segment endpoints.
-fn refit_path_normal(
-    existing: &BezPath,
-    target: &BezPath,
-) -> BezPath {
+fn refit_path_normal(existing: &BezPath, target: &BezPath) -> BezPath {
     let elements = existing.elements();
     if elements.is_empty() {
         return BezPath::new();
@@ -172,9 +164,7 @@ fn refit_path_normal(
     }
 
     let n_segs = existing_segs.len();
-    let is_closed = elements
-        .iter()
-        .any(|el| matches!(el, PathEl::ClosePath));
+    let is_closed = elements.iter().any(|el| matches!(el, PathEl::ClosePath));
 
     // Determine winding direction for outward normal computation.
     let is_ccw = existing.area() >= 0.0;
@@ -196,13 +186,7 @@ fn refit_path_normal(
         on_curve_old.push(point);
 
         // Compute tangent from adjacent segments.
-        let normal = compute_outward_normal(
-            oc_idx,
-            n_segs,
-            is_closed,
-            is_ccw,
-            &existing_segs,
-        );
+        let normal = compute_outward_normal(oc_idx, n_segs, is_closed, is_ccw, &existing_segs);
         on_curve_normals.push(normal);
     }
 
@@ -210,15 +194,10 @@ fn refit_path_normal(
     let on_curve_new: Vec<Point> = on_curve_old
         .iter()
         .zip(on_curve_normals.iter())
-        .map(|(&point, &normal)| {
-            project_onto_boundary(point, normal, &target_polyline)
-        })
+        .map(|(&point, &normal)| project_onto_boundary(point, normal, &target_polyline))
         .collect();
 
-    let on_curve_map: Vec<(Point, Point)> = on_curve_old
-        .into_iter()
-        .zip(on_curve_new)
-        .collect();
+    let on_curve_map: Vec<(Point, Point)> = on_curve_old.into_iter().zip(on_curve_new).collect();
 
     // Rebuild path with new positions.
     rebuild_path(elements, &on_curve_map)
@@ -236,13 +215,9 @@ fn compute_outward_normal(
     segments: &[PathSeg],
 ) -> Vec2 {
     let (in_tang, out_tang) = if is_closed {
-        let in_seg =
-            &segments[(oc_idx + n_segs - 1) % n_segs];
+        let in_seg = &segments[(oc_idx + n_segs - 1) % n_segs];
         let out_seg = &segments[oc_idx % n_segs];
-        (
-            segment_end_tangent(in_seg),
-            segment_start_tangent(out_seg),
-        )
+        (segment_end_tangent(in_seg), segment_start_tangent(out_seg))
     } else if oc_idx == 0 {
         let t = segment_start_tangent(&segments[0]);
         (t, t)
@@ -305,11 +280,7 @@ fn compute_outward_normal(
 
 /// Project a point onto the target boundary by ray-casting along
 /// its normal. Tries both directions and picks the closer hit.
-fn project_onto_boundary(
-    point: Point,
-    normal: Vec2,
-    target_polyline: &[(Point, Point)],
-) -> Point {
+fn project_onto_boundary(point: Point, normal: Vec2, target_polyline: &[(Point, Point)]) -> Point {
     if normal.hypot2() < 1e-10 {
         // Zero normal — fall back to nearest point.
         return nearest_on_polyline(point, target_polyline);
@@ -339,10 +310,7 @@ fn project_onto_boundary(
 
 /// Rebuild a BezPath using new on-curve positions, transforming
 /// off-curve control points via similarity transform.
-fn rebuild_path(
-    elements: &[PathEl],
-    on_curve_map: &[(Point, Point)],
-) -> BezPath {
+fn rebuild_path(elements: &[PathEl], on_curve_map: &[(Point, Point)]) -> BezPath {
     let mut result = BezPath::new();
     let mut oc_idx: usize = 0;
 
@@ -357,28 +325,20 @@ fn rebuild_path(
                 oc_idx += 1;
             }
             PathEl::CurveTo(cp1, cp2, _) => {
-                let (start_old, start_new) =
-                    on_curve_map[oc_idx - 1];
+                let (start_old, start_new) = on_curve_map[oc_idx - 1];
                 let (end_old, end_new) = on_curve_map[oc_idx];
 
-                let cp1_new = transform_control_point(
-                    cp1, start_old, end_old, start_new, end_new,
-                );
-                let cp2_new = transform_control_point(
-                    cp2, start_old, end_old, start_new, end_new,
-                );
+                let cp1_new = transform_control_point(cp1, start_old, end_old, start_new, end_new);
+                let cp2_new = transform_control_point(cp2, start_old, end_old, start_new, end_new);
 
                 result.curve_to(cp1_new, cp2_new, end_new);
                 oc_idx += 1;
             }
             PathEl::QuadTo(cp, _) => {
-                let (start_old, start_new) =
-                    on_curve_map[oc_idx - 1];
+                let (start_old, start_new) = on_curve_map[oc_idx - 1];
                 let (end_old, end_new) = on_curve_map[oc_idx];
 
-                let cp_new = transform_control_point(
-                    cp, start_old, end_old, start_new, end_new,
-                );
+                let cp_new = transform_control_point(cp, start_old, end_old, start_new, end_new);
 
                 result.quad_to(cp_new, end_new);
                 oc_idx += 1;
@@ -398,18 +358,12 @@ fn rebuild_path(
 
 /// Cast a ray from `origin` in `direction` and find the closest
 /// intersection with the polyline segments.
-fn raycast(
-    polyline: &[(Point, Point)],
-    origin: Point,
-    direction: Vec2,
-) -> Option<Point> {
+fn raycast(polyline: &[(Point, Point)], origin: Point, direction: Vec2) -> Option<Point> {
     let mut closest_t = f64::INFINITY;
     let mut closest_point = None;
 
     for &(a, b) in polyline {
-        if let Some((t, _s)) =
-            ray_segment_intersection(origin, direction, a, b)
-        {
+        if let Some((t, _s)) = ray_segment_intersection(origin, direction, a, b) {
             if t > 1e-6 && t < closest_t {
                 closest_t = t;
                 closest_point = Some(origin + t * direction);
@@ -454,10 +408,7 @@ fn ray_segment_intersection(
 }
 
 /// Find the nearest point on any polyline segment to `point`.
-fn nearest_on_polyline(
-    point: Point,
-    polyline: &[(Point, Point)],
-) -> Point {
+fn nearest_on_polyline(point: Point, polyline: &[(Point, Point)]) -> Point {
     let mut best = point;
     let mut best_dist_sq = f64::INFINITY;
 
@@ -488,10 +439,7 @@ fn nearest_on_polyline(
 ///
 /// Uses kurbo's adaptive flattening to convert bezier curves into
 /// line segments within the specified tolerance.
-fn flatten_to_segments(
-    path: &BezPath,
-    tolerance: f64,
-) -> Vec<(Point, Point)> {
+fn flatten_to_segments(path: &BezPath, tolerance: f64) -> Vec<(Point, Point)> {
     let mut segments = Vec::new();
     let mut current = Point::ZERO;
     let mut start = Point::ZERO;
@@ -534,11 +482,7 @@ fn segment_start_tangent(seg: &PathSeg) -> Vec2 {
                 d
             } else {
                 let d = c.p2 - c.p0;
-                if d.hypot2() > 1e-10 {
-                    d
-                } else {
-                    c.p3 - c.p0
-                }
+                if d.hypot2() > 1e-10 { d } else { c.p3 - c.p0 }
             }
         }
     }
@@ -558,11 +502,7 @@ fn segment_end_tangent(seg: &PathSeg) -> Vec2 {
                 d
             } else {
                 let d = c.p3 - c.p1;
-                if d.hypot2() > 1e-10 {
-                    d
-                } else {
-                    c.p3 - c.p0
-                }
+                if d.hypot2() > 1e-10 { d } else { c.p3 - c.p0 }
             }
         }
     }

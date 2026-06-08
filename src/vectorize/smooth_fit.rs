@@ -32,8 +32,11 @@ pub fn polygon_to_smooth_bezpath(poly: &Polygon, accuracy: f64) -> BezPath {
         // Too few vertices — return a minimal closed triangle to avoid panics.
         let mut path = BezPath::new();
         if n >= 3 {
-            let pts: Vec<kurbo::Point> = poly.vertices.iter()
-                .map(|&(x,y)| kurbo::Point::new(x,y)).collect();
+            let pts: Vec<kurbo::Point> = poly
+                .vertices
+                .iter()
+                .map(|&(x, y)| kurbo::Point::new(x, y))
+                .collect();
             path.move_to(pts[0]);
             path.line_to(pts[1]);
             path.line_to(pts[2]);
@@ -151,9 +154,9 @@ fn find_oncurve_points(points: &[Point]) -> Vec<OnCurve> {
     let inflections = find_inflections(points);
     for idx in inflections {
         // Only add if not too close to an existing candidate.
-        let too_close = candidates.iter().any(|c| {
-            vertex_distance(c.index, idx, n) < 3
-        });
+        let too_close = candidates
+            .iter()
+            .any(|c| vertex_distance(c.index, idx, n) < 3);
         if !too_close {
             let p = points[idx];
             // Classify: use the dominant direction of travel at this point.
@@ -310,11 +313,14 @@ fn fix_alternation(oncurves: &mut Vec<OnCurve>, points: &[Point]) {
             // Only insert if it's actually between i and j (not duplicating).
             let gap = vertex_distance(oncurves[i].index, oncurves[j].index, n);
             if gap > 4 {
-                to_insert.push((j, OnCurve {
-                    index: best,
-                    pos: points[best],
-                    axis: opposite,
-                }));
+                to_insert.push((
+                    j,
+                    OnCurve {
+                        index: best,
+                        pos: points[best],
+                        axis: opposite,
+                    },
+                ));
             }
         }
     }
@@ -430,8 +436,8 @@ fn fit_hv_cubic(
     // Handle direction signs: the outgoing handle from start extends
     // toward end, and the incoming handle at end extends toward start.
     let h0_sign = match start.axis {
-        HandleAxis::H => dx.signum(),  // horizontal toward end
-        HandleAxis::V => dy.signum(),  // vertical toward end
+        HandleAxis::H => dx.signum(), // horizontal toward end
+        HandleAxis::V => dy.signum(), // vertical toward end
     };
     let h3_sign = match end.axis {
         HandleAxis::H => -dx.signum(), // horizontal back toward start
@@ -601,10 +607,10 @@ mod tests {
         let points: Vec<Point> = vec![
             Point::new(0.0, 0.0),
             Point::new(20.0, 0.0),
-            Point::new(40.0, 10.0),   // turning left (CCW)
+            Point::new(40.0, 10.0), // turning left (CCW)
             Point::new(50.0, 25.0),
-            Point::new(60.0, 40.0),   // inflection: cross product sign changes here
-            Point::new(70.0, 25.0),   // turning right (CW)
+            Point::new(60.0, 40.0), // inflection: cross product sign changes here
+            Point::new(70.0, 25.0), // turning right (CW)
             Point::new(80.0, 10.0),
             Point::new(100.0, 0.0),
             Point::new(120.0, 0.0),
