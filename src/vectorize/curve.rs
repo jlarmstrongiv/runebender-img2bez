@@ -66,6 +66,12 @@ const PASS15_MIN_CURVE_POINTS: usize = 4;
 /// chamfer-to-stem transitions.
 const PASS15_SHORT_SUBSECTION: usize = 7;
 
+/// Number of follow-up extrema passes after the first split list is built.
+/// A long base segment can hide an obvious local x/y extrema because one of
+/// its far-away endpoints is more extreme. Once the first extrema split lands,
+/// the smaller child section exposes the local "marble stop" point.
+const EXTREMA_REFINEMENT_PASSES: usize = 2;
+
 /// Maximum chord for a flanking section when filtering false-corner clusters.
 /// A moderate corner is suppressed only if BOTH its flanking section chords
 /// are below this threshold, indicating it is a staircase-artifact cluster
@@ -110,9 +116,11 @@ const HV_LINE_SNAP_RATIO: f64 = 0.05;
 /// line segments into a single line.
 const COLLINEAR_MERGE_TOLERANCE: f64 = 1.5;
 
-/// tan(40deg) — threshold for snapping tangent vectors to H/V. Candidate
-/// fitting still rejects a snapped tangent if it diverges materially from
-/// the source outline.
+/// tan(40deg) — threshold for snapping tangent vectors to H/V.
+///
+/// H/V is still the preferred type-design handle shape, but candidate fitting
+/// can override the snap when the raster outline error shows that a diagonal
+/// handle is materially better.
 const TAN_40_DEG: f64 = 0.839;
 
 /// Minimum error improvement required before using an unsnapped diagonal
@@ -127,6 +135,16 @@ const DIAGONAL_TANGENT_REL_GAIN: f64 = 0.06;
 const DIAGONAL_TANGENT_CLEAN_GAIN: f64 = 4.0;
 const DIAGONAL_TANGENT_CLEAN_GAIN_REL: f64 = 0.02;
 const DIAGONAL_TANGENT_CLEAN_MAX_ERR: f64 = 2.0;
+const DIAGONAL_TANGENT_CLEAN_MIN_CHORD: f64 = 150.0;
+
+/// Medium-strength escape hatch for visible H/V over-snapping. This catches
+/// corner-to-curve joins where the snapped tangent makes the curve visibly
+/// leave the source outline, but keeps the broad structural preference for
+/// H/V handles when both candidates fit similarly.
+const DIAGONAL_TANGENT_VISIBLE_SNAPPED_ERR: f64 = 6.0;
+const DIAGONAL_TANGENT_VISIBLE_GAIN: f64 = 2.0;
+const DIAGONAL_TANGENT_VISIBLE_MAX_ERR: f64 = 5.0;
+const DIAGONAL_TANGENT_VISIBLE_MIN_CHORD: f64 = 220.0;
 
 /// Minimum handle length, as a fraction of chord, for artificial validation
 /// split points that are supposed to preserve smooth continuity. Without this,
@@ -516,8 +534,21 @@ pub fn polygon_to_bezpath_with_diagnostics(
             let p = v[end_idx];
             path.line_to(Point::new(p.0, p.1));
         } else {
-            let (cubic, section_diagnostics) =
-                fit_validated_cubic_section(&sections[si].smoothed, &sections[si].raw, 0);
+            let start_tangent = extrema_axis_tangent(v, &split_points, si, &corner_set);
+            let end_tangent =
+                extrema_axis_tangent(v, &split_points, (si + 1) % num_splits, &corner_set);
+            let visible_oversnap_allowed =
+                corner_set.contains(&split_points[si]) || corner_set.contains(&end_idx);
+            let (cubic, section_diagnostics) = fit_validated_cubic_section_with_tangent_candidates(
+                &sections[si].smoothed,
+                &sections[si].raw,
+                0,
+                None,
+                None,
+                start_tangent,
+                end_tangent,
+                visible_oversnap_allowed,
+            );
             diagnostics.merge(section_diagnostics);
             for el in cubic.elements().iter().skip(1) {
                 path.push(*el);
@@ -596,6 +627,26 @@ fn filter_false_corners(
     pts
 }
 
+fn section_is_curved_for_extrema(
+    vertices: &[(f64, f64)],
+    start: usize,
+    end: usize,
+    total: usize,
+    params: &CurveParams,
+) -> bool {
+    let segment = extract_cyclic(vertices, start, end, total);
+    if segment.len() <= 2 {
+        return false;
+    }
+    let smoothed = laplacian_smooth(&segment, params.smooth_iterations, false);
+    let dev = collinear_deviation(&smoothed);
+    let s0 = smoothed[0];
+    let sn = smoothed[smoothed.len() - 1];
+    let slen = ((sn.0 - s0.0).powi(2) + (sn.1 - s0.1).powi(2)).sqrt();
+    let tol = (slen * 0.02).max(3.0);
+    dev > tol
+}
+
 /// Compute final split points from base splits (corners + transitions).
 ///
 /// If no base splits exist, uses global contour extrema.
@@ -619,17 +670,7 @@ fn build_split_points(
     for si in 0..ns {
         let start = base_splits[si];
         let end = base_splits[(si + 1) % ns];
-        let segment = extract_cyclic(v, start, end, m);
-        if segment.len() <= 2 {
-            continue;
-        }
-        let smoothed = laplacian_smooth(&segment, params.smooth_iterations, false);
-        let dev = collinear_deviation(&smoothed);
-        let s0 = smoothed[0];
-        let sn = smoothed[smoothed.len() - 1];
-        let slen = ((sn.0 - s0.0).powi(2) + (sn.1 - s0.1).powi(2)).sqrt();
-        let tol = (slen * 0.02).max(3.0);
-        if dev > tol {
+        if section_is_curved_for_extrema(v, start, end, m, params) {
             let seg_ext = find_segment_extrema(v, start, end, m);
             for &e in &seg_ext {
                 extrema_set.insert(e);
@@ -639,6 +680,33 @@ fn build_split_points(
     }
     pts.sort_unstable();
     pts.dedup();
+
+    // Re-run local extrema detection on the newly-created sections. This
+    // catches the common type-design case where a top/bottom split must land
+    // before a side extrema becomes visible relative to the section endpoints.
+    for _ in 0..EXTREMA_REFINEMENT_PASSES {
+        let pts_snapshot = pts.clone();
+        let mut added = Vec::new();
+        for si in 0..pts_snapshot.len() {
+            let start = pts_snapshot[si];
+            let end = pts_snapshot[(si + 1) % pts_snapshot.len()];
+            if !section_is_curved_for_extrema(v, start, end, m, params) {
+                continue;
+            }
+            for e in find_segment_extrema(v, start, end, m) {
+                if !extrema_set.contains(&e) && !corner_set.contains(&e) {
+                    added.push(e);
+                }
+            }
+        }
+        if added.is_empty() {
+            break;
+        }
+        extrema_set.extend(added.iter().copied());
+        pts.extend(added);
+        pts.sort_unstable();
+        pts.dedup();
+    }
 
     // For long curved sections that received no bounding-box extrema,
     // add the maximum-deviation vertex as a split point. This prevents
@@ -751,6 +819,51 @@ fn build_split_points(
     }
 
     pts
+}
+
+fn extrema_axis_tangent(
+    vertices: &[(f64, f64)],
+    split_points: &[usize],
+    split_pos: usize,
+    corner_set: &HashSet<usize>,
+) -> Option<Point> {
+    if split_points.len() < 3 {
+        return None;
+    }
+    let idx = split_points[split_pos];
+    if corner_set.contains(&idx) {
+        return None;
+    }
+
+    let n = split_points.len();
+    let prev = vertices[split_points[(split_pos + n - 1) % n]];
+    let current = vertices[idx];
+    let next = vertices[split_points[(split_pos + 1) % n]];
+    let tolerance = 1.0;
+    let x_extreme =
+        current.0 < prev.0.min(next.0) - tolerance || current.0 > prev.0.max(next.0) + tolerance;
+    let y_extreme =
+        current.1 < prev.1.min(next.1) - tolerance || current.1 > prev.1.max(next.1) + tolerance;
+
+    match (x_extreme, y_extreme) {
+        (true, false) => {
+            let dy = next.1 - prev.1;
+            if dy.abs() < 1e-6 {
+                None
+            } else {
+                Some(Point::new(0.0, dy.signum()))
+            }
+        }
+        (false, true) => {
+            let dx = next.0 - prev.0;
+            if dx.abs() < 1e-6 {
+                None
+            } else {
+                Some(Point::new(dx.signum(), 0.0))
+            }
+        }
+        _ => None,
+    }
 }
 
 // ── Section classification ────────────────────────────────
@@ -996,7 +1109,10 @@ fn fit_single_cubic(
     raw_points: &[(f64, f64)],
     t0_override: Option<Point>,
     t1_override: Option<Point>,
-) -> BezPath {
+    t0_candidate: Option<Point>,
+    t1_candidate: Option<Point>,
+    visible_oversnap_allowed: bool,
+) -> (BezPath, TraceDiagnostics) {
     let n = points.len();
     let p0 = Point::new(points[0].0, points[0].1);
     let p3 = Point::new(points[n - 1].0, points[n - 1].1);
@@ -1005,7 +1121,7 @@ fn fit_single_cubic(
         let mut path = BezPath::new();
         path.move_to(p0);
         path.line_to(p3);
-        return path;
+        return (path, TraceDiagnostics::default());
     }
 
     // Tangent at start/end: use override from adjacent line if available,
@@ -1019,7 +1135,7 @@ fn fit_single_cubic(
             let mut path = BezPath::new();
             path.move_to(p0);
             path.line_to(p3);
-            return path;
+            return (path, TraceDiagnostics::default());
         }
     };
 
@@ -1058,8 +1174,21 @@ fn fit_single_cubic(
         min_end_handle,
     );
     let mut best = snapped;
+    let mut selected_reason = None;
 
-    for (u0, u1) in tangent_candidates(u0_raw, u0_snap, u1_raw, u1_snap) {
+    let t0_candidate = if t0_override.is_some() {
+        None
+    } else {
+        t0_candidate
+    };
+    let t1_candidate = if t1_override.is_some() {
+        None
+    } else {
+        t1_candidate
+    };
+
+    for (u0, u1) in tangent_candidates(u0_raw, u0_snap, u1_raw, u1_snap, t0_candidate, t1_candidate)
+    {
         let candidate = fit_cubic_candidate(
             p0,
             u0,
@@ -1070,8 +1199,27 @@ fn fit_single_cubic(
             min_start_handle,
             min_end_handle,
         );
-        if diagonal_candidate_wins(snapped.err, candidate.err, chord) && candidate.err < best.err {
-            best = candidate;
+        if std::env::var("IMG2BEZ_DEBUG_FIT_CANDIDATES").is_ok() {
+            eprintln!(
+                "    candidate u0=({:.3},{:.3}) u1=({:.3},{:.3}) err={:.2} gain={:.2}",
+                candidate.u0.x,
+                candidate.u0.y,
+                candidate.u1.x,
+                candidate.u1.y,
+                candidate.err,
+                snapped.err - candidate.err,
+            );
+        }
+        if candidate.err < best.err {
+            if let Some(reason) = diagonal_candidate_reason(
+                snapped.err,
+                candidate.err,
+                chord,
+                visible_oversnap_allowed,
+            ) {
+                best = candidate;
+                selected_reason = Some(reason);
+            }
         }
     }
 
@@ -1111,7 +1259,14 @@ fn fit_single_cubic(
     let mut path = BezPath::new();
     path.move_to(p0);
     path.curve_to(best.cp1, best.cp2, p3);
-    path
+    let mut diagnostics = TraceDiagnostics::default();
+    match selected_reason {
+        Some(DiagonalCandidateReason::Strong) => diagnostics.strong_tangent_overrides = 1,
+        Some(DiagonalCandidateReason::Clean) => diagnostics.clean_tangent_overrides = 1,
+        Some(DiagonalCandidateReason::Visible) => diagnostics.visible_tangent_overrides = 1,
+        None => {}
+    }
+    (path, diagnostics)
 }
 
 #[derive(Clone, Copy)]
@@ -1196,14 +1351,18 @@ fn tangent_candidates(
     u0_snap: Point,
     u1_raw: Point,
     u1_snap: Point,
+    u0_extra: Option<Point>,
+    u1_extra: Option<Point>,
 ) -> Vec<(Point, Point)> {
     let mut starts = vec![u0_snap];
-    if !same_tangent(u0_raw, u0_snap) {
-        starts.push(u0_raw);
+    push_unique_tangent(&mut starts, u0_raw);
+    if let Some(u0_extra) = u0_extra {
+        push_unique_tangent(&mut starts, u0_extra);
     }
     let mut ends = vec![u1_snap];
-    if !same_tangent(u1_raw, u1_snap) {
-        ends.push(u1_raw);
+    push_unique_tangent(&mut ends, u1_raw);
+    if let Some(u1_extra) = u1_extra {
+        push_unique_tangent(&mut ends, u1_extra);
     }
 
     let mut candidates = Vec::new();
@@ -1218,13 +1377,52 @@ fn tangent_candidates(
     candidates
 }
 
-fn diagonal_candidate_wins(snapped_err: f64, candidate_err: f64, chord: f64) -> bool {
+fn push_unique_tangent(tangents: &mut Vec<Point>, candidate: Point) {
+    if !tangents
+        .iter()
+        .any(|&existing| same_tangent(existing, candidate))
+    {
+        tangents.push(candidate);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DiagonalCandidateReason {
+    Strong,
+    Clean,
+    Visible,
+}
+
+fn diagonal_candidate_reason(
+    snapped_err: f64,
+    candidate_err: f64,
+    chord: f64,
+    visible_oversnap_allowed: bool,
+) -> Option<DiagonalCandidateReason> {
     let strong_gain = snapped_err - candidate_err
         >= DIAGONAL_TANGENT_MIN_GAIN.max(chord * DIAGONAL_TANGENT_REL_GAIN);
-    let clean_gain = snapped_err - candidate_err
-        >= DIAGONAL_TANGENT_CLEAN_GAIN.max(chord * DIAGONAL_TANGENT_CLEAN_GAIN_REL)
+    if strong_gain {
+        return Some(DiagonalCandidateReason::Strong);
+    }
+
+    let clean_gain = chord >= DIAGONAL_TANGENT_CLEAN_MIN_CHORD
+        && snapped_err - candidate_err
+            >= DIAGONAL_TANGENT_CLEAN_GAIN.max(chord * DIAGONAL_TANGENT_CLEAN_GAIN_REL)
         && candidate_err <= DIAGONAL_TANGENT_CLEAN_MAX_ERR;
-    strong_gain || clean_gain
+    if clean_gain {
+        return Some(DiagonalCandidateReason::Clean);
+    }
+
+    let visible_oversnap_gain = visible_oversnap_allowed
+        && chord >= DIAGONAL_TANGENT_VISIBLE_MIN_CHORD
+        && snapped_err >= DIAGONAL_TANGENT_VISIBLE_SNAPPED_ERR
+        && snapped_err - candidate_err >= DIAGONAL_TANGENT_VISIBLE_GAIN
+        && candidate_err <= DIAGONAL_TANGENT_VISIBLE_MAX_ERR;
+    if visible_oversnap_gain {
+        return Some(DiagonalCandidateReason::Visible);
+    }
+
+    None
 }
 
 fn same_tangent(a: Point, b: Point) -> bool {
@@ -1240,14 +1438,6 @@ fn cubic_fit_error(p0: Point, p1: Point, p2: Point, p3: Point, raw_points: &[(f6
 /// This catches failures that earlier split-point selection cannot see:
 /// the fitted cubic itself may introduce a missing x/y extrema or bow far
 /// away from the sampled source outline.
-fn fit_validated_cubic_section(
-    points: &[(f64, f64)],
-    raw_points: &[(f64, f64)],
-    depth: usize,
-) -> (BezPath, TraceDiagnostics) {
-    fit_validated_cubic_section_with_tangents(points, raw_points, depth, None, None)
-}
-
 fn fit_validated_cubic_section_with_tangents(
     points: &[(f64, f64)],
     raw_points: &[(f64, f64)],
@@ -1255,9 +1445,39 @@ fn fit_validated_cubic_section_with_tangents(
     t0_override: Option<Point>,
     t1_override: Option<Point>,
 ) -> (BezPath, TraceDiagnostics) {
-    let path = fit_single_cubic(points, raw_points, t0_override, t1_override);
+    fit_validated_cubic_section_with_tangent_candidates(
+        points,
+        raw_points,
+        depth,
+        t0_override,
+        t1_override,
+        None,
+        None,
+        false,
+    )
+}
+
+fn fit_validated_cubic_section_with_tangent_candidates(
+    points: &[(f64, f64)],
+    raw_points: &[(f64, f64)],
+    depth: usize,
+    t0_override: Option<Point>,
+    t1_override: Option<Point>,
+    t0_candidate: Option<Point>,
+    t1_candidate: Option<Point>,
+    visible_oversnap_allowed: bool,
+) -> (BezPath, TraceDiagnostics) {
+    let (path, mut diagnostics) = fit_single_cubic(
+        points,
+        raw_points,
+        t0_override,
+        t1_override,
+        t0_candidate,
+        t1_candidate,
+        visible_oversnap_allowed,
+    );
     let Some((p0, p1, p2, p3)) = single_cubic_from_path(&path) else {
-        return (path, TraceDiagnostics::default());
+        return (path, diagnostics);
     };
 
     let chord = distance_points(p0, p3);
@@ -1321,10 +1541,7 @@ fn fit_validated_cubic_section_with_tangents(
     }
 
     let (path, extrema_count) = split_cubic_at_meaningful_extrema(p0, p1, p2, p3, chord);
-    let diagnostics = TraceDiagnostics {
-        missed_extrema_fixed: extrema_count,
-        ..TraceDiagnostics::default()
-    };
+    diagnostics.missed_extrema_fixed += extrema_count;
     (path, diagnostics)
 }
 
@@ -1866,11 +2083,9 @@ fn estimate_tangent(points: &[(f64, f64)], from_start: bool) -> Option<Point> {
 /// Snap a unit tangent vector to exact H or V if it's within ~40°.
 ///
 /// tan(40°) ≈ 0.839. If the minor component is less than 0.839 of the
-/// major component, the tangent is within 40° of an axis — snap it.
-/// This ensures handles point H/V at extrema and curve-to-line junctions,
-/// matching type-design convention (ohnotype.co/blog/drawing-vectors).
-/// Candidate fitting still rejects a snapped tangent when symmetric outline
-/// deviation shows that the raster wants a diagonal handle.
+/// major component, the tangent is close enough to an axis to try an H/V
+/// handle first. Candidate fitting can still choose a diagonal handle when
+/// the snapped version visibly diverges from the raster outline.
 fn snap_tangent_hv(u: Point) -> Point {
     let ax = u.x.abs();
     let ay = u.y.abs();
@@ -2196,5 +2411,36 @@ mod tests {
             has_curve,
             "Smooth circular polygon should produce at least one CurveTo"
         );
+    }
+
+    #[test]
+    fn short_clean_diagonal_gain_keeps_hv_structure() {
+        // A short section can numerically prefer a diagonal tangent while still
+        // reducing editable point structure. Keep the H/V handle unless the
+        // section is long enough to be visually meaningful.
+        assert_eq!(diagonal_candidate_reason(4.80, 0.43, 71.4, false), None);
+        assert_eq!(diagonal_candidate_reason(12.05, 1.07, 147.5, false), None);
+    }
+
+    #[test]
+    fn longer_clean_diagonal_gain_can_override_snap() {
+        // This mirrors the visible smooth curve case from the ampersand trace:
+        // snapped H/V was much farther from the source outline, and the section
+        // is long enough that the handle direction matters.
+        assert_eq!(
+            diagonal_candidate_reason(7.40, 1.87, 184.9, false),
+            Some(DiagonalCandidateReason::Clean)
+        );
+    }
+
+    #[test]
+    fn large_visible_oversnap_can_override_at_corner_join() {
+        // Corner-to-curve joins can need a diagonal outgoing handle even when
+        // the improvement is smaller than the broad clean-gain rule.
+        assert_eq!(
+            diagonal_candidate_reason(7.09, 4.54, 231.8, true),
+            Some(DiagonalCandidateReason::Visible)
+        );
+        assert_eq!(diagonal_candidate_reason(7.09, 4.54, 231.8, false), None);
     }
 }

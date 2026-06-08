@@ -96,12 +96,21 @@ pub struct TraceDiagnostics {
     /// Number of fitted sections split because the cubic diverged too far
     /// from the source polygon.
     pub high_deviation_splits: usize,
+    /// Number of tangent snaps overridden by the broad error-improvement rule.
+    pub strong_tangent_overrides: usize,
+    /// Number of tangent snaps overridden by the clean longer-section rule.
+    pub clean_tangent_overrides: usize,
+    /// Number of tangent snaps overridden by the visible corner-join rule.
+    pub visible_tangent_overrides: usize,
 }
 
 impl TraceDiagnostics {
     pub(crate) fn merge(&mut self, other: TraceDiagnostics) {
         self.missed_extrema_fixed += other.missed_extrema_fixed;
         self.high_deviation_splits += other.high_deviation_splits;
+        self.strong_tangent_overrides += other.strong_tangent_overrides;
+        self.clean_tangent_overrides += other.clean_tangent_overrides;
+        self.visible_tangent_overrides += other.visible_tangent_overrides;
     }
 }
 
@@ -246,8 +255,12 @@ fn trace_thresholded(
     let (on, off) = count_points(&paths);
     if config.verbose {
         eprintln!(
-            "  Validate    extrema_fixed={} divergence_splits={}",
-            diagnostics.missed_extrema_fixed, diagnostics.high_deviation_splits
+            "  Validate    extrema_fixed={} divergence_splits={} tangent_overrides={}/{}/{}",
+            diagnostics.missed_extrema_fixed,
+            diagnostics.high_deviation_splits,
+            diagnostics.strong_tangent_overrides,
+            diagnostics.clean_tangent_overrides,
+            diagnostics.visible_tangent_overrides,
         );
         let elapsed = t_start
             .map(|start| start.elapsed().as_millis())
