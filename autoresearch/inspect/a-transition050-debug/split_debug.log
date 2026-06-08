@@ -1,0 +1,117 @@
+
+  img2bez · a
+
+  Threshold   Otsu = 127
+  Load        370x700 px, Otsu threshold
+=== polygon_to_bezpath debug (contour with 28 vertices) ===
+  Total polygon vertices: 28
+  Corners (2):
+    corner[11] = (261.5, 341.5)  alpha=0.949
+    corner[12] = (257.5, 345.5)  alpha=0.974
+  Transitions (2):
+    transition[10] = (261.5, 289.5)  alpha=0.744
+    transition[14] = (155.5, 341.5)  alpha=0.000
+  Final split_points (6):
+    split[1] = (160.5, 206.0)  [extremum]
+    split[10] = (261.5, 289.5)  [transition]
+    split[11] = (261.5, 341.5)  [corner]
+    split[12] = (257.5, 345.5)  [corner]
+    split[14] = (155.5, 341.5)  [transition]
+    split[21] = (74.5, 279.5)  [extremum]
+===
+  Section[0] (160.5,206.0)->(261.5,289.5)len=131.1 pts=10 dev=21.73 tol=5.24 => CURVE
+  Section[1] (261.5,289.5)->(257.5,345.5)len=56.1 pts=3 dev=3.70 tol=2.25 => CURVE
+  Section[2] (257.5,345.5)->(155.5,341.5)len=102.1 pts=3 dev=1.94 tol=4.08 => LINE
+  Section[3] (155.5,341.5)->(74.5,279.5)len=102.0 pts=8 dev=17.73 tol=4.08 => CURVE
+  Section[4] (74.5,279.5)->(160.5,206.0)len=113.1 pts=9 dev=30.01 tol=4.53 => CURVE
+=== polygon_to_bezpath debug (contour with 84 vertices) ===
+  Total polygon vertices: 84
+  Corners (14):
+    corner[8] = (268.5, 211.5)  alpha=0.933
+    corner[15] = (346.5, 166.5)  alpha=1.101
+    corner[16] = (355.5, 175.5)  alpha=1.113
+    corner[17] = (354.5, 207.5)  alpha=1.090
+    corner[18] = (345.5, 216.5)  alpha=0.859
+    corner[21] = (325.5, 228.5)  alpha=0.856
+    corner[22] = (323.5, 434.5)  alpha=0.805
+    corner[43] = (41.5, 432.5)  alpha=0.995
+    corner[44] = (51.5, 422.5)  alpha=1.135
+    corner[45] = (87.5, 423.5)  alpha=1.116
+    corner[46] = (97.5, 433.5)  alpha=0.889
+    corner[60] = (261.5, 395.5)  alpha=0.881
+    corner[61] = (257.5, 391.5)  alpha=0.966
+    corner[62] = (157.5, 390.5)  alpha=0.847
+  Transitions (8):
+    transition[14] = (310.5, 165.5)  alpha=0.562
+    transition[21] = (325.5, 228.5)  alpha=0.856
+    transition[42] = (41.5, 445.5)  alpha=0.205
+    transition[47] = (101.5, 449.5)  alpha=0.385
+    transition[51] = (146.5, 489.5)  alpha=0.710
+    transition[56] = (249.5, 466.5)  alpha=0.561
+    transition[59] = (262.5, 424.5)  alpha=0.511
+    transition[63] = (127.5, 386.5)  alpha=0.121
+  Final split_points (23):
+    split[0] = (140.5, 154.3)  [extremum]
+    split[8] = (268.5, 211.5)  [corner]
+    split[14] = (310.5, 165.5)  [transition]
+    split[15] = (346.5, 166.5)  [corner]
+    split[16] = (355.5, 175.5)  [corner]
+    split[17] = (354.5, 207.5)  [corner]
+    split[18] = (345.5, 216.5)  [corner]
+    split[21] = (325.5, 228.5)  [corner]
+    split[22] = (323.5, 434.5)  [corner]
+    split[32] = (197.5, 545.5)  [extremum]
+    split[42] = (41.5, 445.5)  [transition]
+    split[43] = (41.5, 432.5)  [corner]
+    split[44] = (51.5, 422.5)  [corner]
+    split[45] = (87.5, 423.5)  [corner]
+    split[46] = (97.5, 433.5)  [corner]
+    split[51] = (146.5, 489.5)  [transition]
+    split[52] = (167.5, 493.5)  [extremum]
+    split[56] = (249.5, 466.5)  [transition]
+    split[59] = (262.5, 424.5)  [transition]
+    split[60] = (261.5, 395.5)  [corner]
+    split[61] = (257.5, 391.5)  [corner]
+    split[62] = (157.5, 390.5)  [corner]
+    split[72] = (15.5, 279.5)  [extremum]
+===
+  Section[0] (140.5,154.3)->(268.5,211.5)len=140.2 pts=9 dev=15.69 tol=5.61 => CURVE
+  Section[1] (268.5,211.5)->(310.5,165.5)len=62.3 pts=7 dev=11.98 tol=2.49 => CURVE
+  Section[5] (354.5,207.5)->(325.5,228.5)len=35.8 pts=5 dev=3.41 tol=2.00 => CURVE
+  Section[7] (323.5,434.5)->(197.5,545.5)len=167.9 pts=11 dev=36.77 tol=6.72 => CURVE
+  Section[8] (197.5,545.5)->(41.5,445.5)len=185.3 pts=11 dev=36.16 tol=7.41 => CURVE
+  Section[13] (97.5,433.5)->(146.5,489.5)len=74.4 pts=6 dev=10.91 tol=2.98 => CURVE
+  Section[15] (167.5,493.5)->(249.5,466.5)len=86.3 pts=5 dev=11.53 tol=3.45 => CURVE
+  Section[16] (249.5,466.5)->(262.5,424.5)len=44.0 pts=4 dev=2.52 tol=2.00 => CURVE
+  Section[17] (262.5,424.5)->(257.5,391.5)len=33.4 pts=3 dev=3.36 tol=2.00 => CURVE
+  Section[19] (157.5,390.5)->(15.5,279.5)len=180.2 pts=11 dev=36.47 tol=7.21 => CURVE
+  Section[20] (15.5,279.5)->(140.5,154.3)len=176.9 pts=13 dev=40.95 tol=7.08 => CURVE
+  Trace       2 contours → 15 curves + 11 lines  (scale ×1.55)
+  Clean       direction · grid snap · H/V snap
+  Pre-repos   bbox x=[24.0, 552.0] y=[-16.0, 592.0]
+  Reposition  shift=(40.0, 0.0)  lsb=64.0
+  Result      2 contours (1 outer, 1 counter)
+              56 points (26 on-curve) · width 576  (12ms)
+
+  ✓ /Users/eli/GH/repos/img2bez/autoresearch/inspect/a-transition050-debug/output.ufo
+
+  Raster IoU  96.0%  (overlap=129398 traced=132517 ref=131624)
+  Diff        /Users/eli/GH/repos/img2bez/autoresearch/inspect/a-transition050-debug/a_raster_diff.png
+
+  Eval vs /Users/eli/GH/repos/img2bez/autoresearch/reference.ufo/glyphs/a.glif
+
+  Scale         528x608 vs 528x608  (1.00x)                  1.000
+  Shape         Hausdorff 12.0   mean 3.8    (normalized)      0.701
+  Points        28 vs 29 on-curve  (×0.97)                   0.966
+  Segments      15c+11l vs 12c+15l  (0.42 vs 0.56)            0.868
+  H/V handles   25/30  (83%)                                 0.833
+  Grid (2)      28/28  (100%)                                 1.000
+  Contours      2 vs 2                                       1.000
+
+  Overall       0.868
+  Render      src=370x700 img_scale=1.0857 font_scale=1.5543 s=0.698529
+  Render      rendered=401x760 ox=199 oy=20 padding=20
+  Render      dx=40.0 dy=0.0 y_offset=-256.0
+  Render      tx=171.06 ty=601.18
+  Compare     /Users/eli/GH/repos/img2bez/autoresearch/inspect/a-transition050-debug/a_comparison.png
+

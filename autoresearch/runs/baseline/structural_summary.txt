@@ -1,0 +1,12 @@
+mean_structural_score: 0.859
+glyphs_ok: 8
+glyphs_failed: 0
+
+s: score=0.754 oncurves=24/22 segments=19c+5l/12c+10l hv=0.868 matched=9/22
+e: score=0.817 oncurves=24/18 segments=11c+13l/8c+10l hv=0.864 matched=13/18
+R: score=0.839 oncurves=30/26 segments=9c+21l/6c+20l hv=0.889 matched=17/26
+S: score=0.845 oncurves=23/20 segments=14c+9l/12c+8l hv=0.857 matched=13/20
+a: score=0.882 oncurves=29/27 segments=13c+16l/12c+15l hv=0.923 matched=18/27
+ampersand: score=0.894 oncurves=41/35 segments=18c+23l/16c+19l hv=0.917 matched=29/35
+n: score=0.906 oncurves=20/19 segments=5c+15l/4c+15l hv=0.900 matched=15/19
+O: score=0.938 oncurves=8/8 segments=8c+0l/8c+0l hv=1.000 matched=6/8

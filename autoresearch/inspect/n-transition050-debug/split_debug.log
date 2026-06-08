@@ -1,0 +1,87 @@
+
+  img2bez · n
+
+  Threshold   Otsu = 127
+  Load        380x700 px, Otsu threshold
+=== polygon_to_bezpath debug (contour with 49 vertices) ===
+  Total polygon vertices: 49
+  Corners (15):
+    corner[0] = (51.5, 165.0)  alpha=1.144
+    corner[1] = (93.5, 165.1)  alpha=1.144
+    corner[2] = (102.5, 175.5)  alpha=1.170
+    corner[3] = (104.5, 411.5)  alpha=0.830
+    corner[7] = (139.5, 476.5)  alpha=0.839
+    corner[20] = (279.5, 174.5)  alpha=1.171
+    corner[21] = (288.5, 165.5)  alpha=1.130
+    corner[22] = (330.5, 166.5)  alpha=1.128
+    corner[23] = (340.5, 176.5)  alpha=1.190
+    corner[35] = (189.5, 544.5)  alpha=0.963
+    corner[44] = (98.5, 524.5)  alpha=1.021
+    corner[45] = (87.5, 535.5)  alpha=1.147
+    corner[46] = (51.5, 534.5)  alpha=1.112
+    corner[47] = (40.6, 524.5)  alpha=1.203
+    corner[48] = (40.9, 175.5)  alpha=1.200
+  Transitions (4):
+    transition[5] = (113.5, 443.5)  alpha=0.179
+    transition[19] = (277.5, 401.5)  alpha=0.546
+    transition[25] = (337.5, 440.5)  alpha=0.000
+    transition[43] = (102.5, 501.5)  alpha=0.000
+  Final split_points (21):
+    split[0] = (51.5, 165.0)  [corner]
+    split[1] = (93.5, 165.1)  [corner]
+    split[2] = (102.5, 175.5)  [corner]
+    split[3] = (104.5, 411.5)  [corner]
+    split[5] = (113.5, 443.5)  [transition]
+    split[7] = (139.5, 476.5)  [corner]
+    split[10] = (188.5, 489.5)  [extremum]
+    split[19] = (277.5, 401.5)  [transition]
+    split[20] = (279.5, 174.5)  [corner]
+    split[21] = (288.5, 165.5)  [corner]
+    split[22] = (330.5, 166.5)  [corner]
+    split[23] = (340.5, 176.5)  [corner]
+    split[25] = (337.5, 440.5)  [transition]
+    split[35] = (189.5, 544.5)  [corner]
+    split[41] = (107.5, 494.5)  [extremum]
+    split[43] = (102.5, 501.5)  [transition]
+    split[44] = (98.5, 524.5)  [corner]
+    split[45] = (87.5, 535.5)  [corner]
+    split[46] = (51.5, 534.5)  [corner]
+    split[47] = (40.6, 524.5)  [corner]
+    split[48] = (40.9, 175.5)  [corner]
+===
+  Section[3] (104.5,411.5)->(113.5,443.5)len=33.2 pts=3 dev=1.17 tol=2.00 => LINE
+  Section[4] (113.5,443.5)->(188.5,489.5)len=88.0 pts=6 dev=14.54 tol=3.52 => CURVE
+  Section[5] (188.5,489.5)->(277.5,401.5)len=125.2 pts=10 dev=28.68 tol=5.01 => CURVE
+  Section[10] (340.5,176.5)->(337.5,440.5)len=264.0 pts=3 dev=1.83 tol=10.56 => LINE
+  Section[11] (337.5,440.5)->(189.5,544.5)len=180.9 pts=11 dev=40.31 tol=7.24 => CURVE
+  Section[12] (189.5,544.5)->(107.5,494.5)len=96.0 pts=7 dev=8.54 tol=3.84 => CURVE
+  Section[13] (107.5,494.5)->(102.5,501.5)len=8.6 pts=3 dev=3.25 tol=2.00 => CURVE
+  Trace       1 contours → 5 curves + 15 lines  (scale ×1.55)
+  Clean       direction · grid snap · H/V snap
+  Pre-repos   bbox x=[64.0, 530.0] y=[0.0, 590.0]
+  Reposition  shift=(0.0, 0.0)  lsb=64.0
+  Result      1 contours (1 outer, 0 counter)
+              30 points (20 on-curve) · width 592  (7ms)
+
+  ✓ /Users/eli/GH/repos/img2bez/autoresearch/inspect/n-transition050-debug/output.ufo
+
+  Raster IoU  96.4%  (overlap=114823 traced=117631 ref=116318)
+  Diff        /Users/eli/GH/repos/img2bez/autoresearch/inspect/n-transition050-debug/n_raster_diff.png
+
+  Eval vs /Users/eli/GH/repos/img2bez/autoresearch/reference.ufo/glyphs/n.glif
+
+  Scale         466x590 vs 464x592  (1.00x)                  0.999
+  Shape         Hausdorff 12.0   mean 2.9    (normalized)      0.699
+  Points        21 vs 20 on-curve  (×1.05)                   0.950
+  Segments      5c+15l vs 4c+15l  (0.75 vs 0.79)            0.961
+  H/V handles   9/10  (90%)                                 0.900
+  Grid (2)      21/21  (100%)                                 1.000
+  Contours      1 vs 1                                       1.000
+
+  Overall       0.886
+  Render      src=380x700 img_scale=1.0857 font_scale=1.5543 s=0.698529
+  Render      rendered=412x760 ox=194 oy=20 padding=20
+  Render      dx=0.0 dy=0.0 y_offset=-256.0
+  Render      tx=194.00 ty=601.18
+  Compare     /Users/eli/GH/repos/img2bez/autoresearch/inspect/n-transition050-debug/n_comparison.png
+

@@ -1,0 +1,34 @@
+
+  img2bez · a
+
+  Threshold   Otsu = 127
+  Load        370x700 px, Otsu threshold
+  Trace       2 contours → 14 curves + 0 lines  (scale ×1.55)
+  Clean       direction · grid snap · H/V snap
+  Pre-repos   bbox x=[24.0, 521.6] y=[-16.7, 592.0]
+  Reposition  shift=(40.0, 0.0)  lsb=64.0
+  Result      2 contours (0 outer, 2 counter)
+              42 points (14 on-curve) · width 625  (2ms)
+
+  ✓ /Users/eli/GH/repos/img2bez/autoresearch/work/output.ufo
+
+  Raster IoU  59.9%  (overlap=84934 traced=95181 ref=131624)
+  Diff        /Users/eli/GH/repos/img2bez/autoresearch/work/a_raster_diff.png
+
+  Eval vs /Users/eli/GH/repos/img2bez/autoresearch/reference.ufo/glyphs/a.glif
+
+  Scale         498x609 vs 528x608  (0.98x)                  0.953
+  Shape         Hausdorff 92.8   mean 15.1   (normalized)      0.000
+  Points        16 vs 29 on-curve  (×0.55)                   0.552
+  Segments      14c+0l vs 12c+15l  (0.00 vs 0.56)            0.444
+  H/V handles   28/28  (100%)                                 1.000
+  Grid (2)      16/16  (100%)                                 1.000
+  Contours      2 vs 2                                       1.000
+
+  Overall       0.593
+  Render      src=370x700 img_scale=1.0857 font_scale=1.5543 s=0.698529
+  Render      rendered=401x760 ox=199 oy=20 padding=20
+  Render      dx=40.0 dy=0.0 y_offset=-256.0
+  Render      tx=171.06 ty=601.18
+  Compare     /Users/eli/GH/repos/img2bez/autoresearch/work/a_comparison.png
+

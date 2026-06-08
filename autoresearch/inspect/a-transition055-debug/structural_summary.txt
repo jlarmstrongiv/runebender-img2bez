@@ -1,0 +1,5 @@
+mean_structural_score: 0.849
+glyphs_ok: 1
+glyphs_failed: 0
+
+a: score=0.849 oncurves=24/27 segments=14c+10l/12c+15l hv=0.893 matched=19/27

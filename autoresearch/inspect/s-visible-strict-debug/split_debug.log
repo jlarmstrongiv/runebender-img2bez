@@ -1,0 +1,230 @@
+
+  img2bez · s
+
+  Threshold   Otsu = 127
+  Load        344x700 px, Otsu threshold
+=== polygon_to_bezpath debug (contour with 107 vertices) ===
+  Total polygon vertices: 107
+  Corners (11):
+    corner[1] = (201.5, 155.5)  alpha=0.832
+    corner[11] = (323.5, 285.5)  alpha=0.829
+    corner[40] = (253.5, 435.5)  alpha=0.853
+    corner[41] = (263.5, 425.5)  alpha=1.135
+    corner[42] = (299.5, 426.5)  alpha=1.116
+    corner[43] = (309.5, 436.5)  alpha=1.074
+    corner[79] = (261.5, 256.5)  alpha=0.992
+    corner[90] = (86.5, 240.5)  alpha=0.821
+    corner[94] = (65.5, 286.5)  alpha=1.119
+    corner[95] = (30.5, 285.5)  alpha=1.114
+    corner[96] = (20.5, 275.5)  alpha=1.114
+  Transitions (6):
+    transition[40] = (253.5, 435.5)  alpha=0.853
+    transition[45] = (304.5, 469.5)  alpha=0.494
+    transition[77] = (257.5, 288.5)  alpha=0.684
+    transition[81] = (237.5, 224.5)  alpha=0.580
+    transition[93] = (74.5, 277.5)  alpha=0.000
+    transition[98] = (26.5, 229.5)  alpha=0.163
+  Final split_points (23):
+    split[1] = (201.5, 155.5)  [corner alpha=0.832]
+    split[11] = (323.5, 285.5)  [corner alpha=0.829]
+    split[15] = (287.5, 341.5)  [extremum alpha=0.140]
+    split[25] = (82.5, 432.5)  [extremum alpha=0.500]
+    split[32] = (156.5, 494.5)  [extremum alpha=0.438]
+    split[40] = (253.5, 435.5)  [corner alpha=0.853]
+    split[41] = (263.5, 425.5)  [corner alpha=1.135]
+    split[42] = (299.5, 426.5)  [corner alpha=1.116]
+    split[43] = (309.5, 436.5)  [corner alpha=1.074]
+    split[45] = (304.5, 469.5)  [transition alpha=0.494]
+    split[53] = (169.5, 545.5)  [extremum alpha=0.044]
+    split[64] = (19.5, 441.5)  [extremum alpha=0.667]
+    split[69] = (59.5, 365.5)  [extremum alpha=0.544]
+    split[77] = (257.5, 288.5)  [transition alpha=0.684]
+    split[79] = (261.5, 256.5)  [corner alpha=0.992]
+    split[81] = (237.5, 224.5)  [transition alpha=0.580]
+    split[85] = (174.5, 206.5)  [extremum alpha=0.463]
+    split[90] = (86.5, 240.5)  [corner alpha=0.821]
+    split[93] = (74.5, 277.5)  [transition alpha=0.000]
+    split[94] = (65.5, 286.5)  [corner alpha=1.119]
+    split[95] = (30.5, 285.5)  [corner alpha=1.114]
+    split[96] = (20.5, 275.5)  [corner alpha=1.114]
+    split[98] = (26.5, 229.5)  [transition alpha=0.163]
+===
+  Section[0] (201.5,155.5)->(323.5,285.5)len=178.3 pts=11 dev=41.66 tol=7.13 => CURVE
+  Section[1] (323.5,285.5)->(287.5,341.5)len=66.6 pts=5 dev=6.07 tol=2.66 => CURVE
+  Section[2] (287.5,341.5)->(82.5,432.5)len=224.3 pts=11 dev=16.26 tol=8.97 => CURVE
+  Section[3] (82.5,432.5)->(156.5,494.5)len=96.5 pts=8 dev=23.18 tol=3.86 => CURVE
+  Section[4] (156.5,494.5)->(253.5,435.5)len=113.5 pts=9 dev=21.52 tol=4.54 => CURVE
+  Section[8] (309.5,436.5)->(304.5,469.5)len=33.4 pts=3 dev=1.71 tol=2.00 => LINE
+  Section[9] (304.5,469.5)->(169.5,545.5)len=154.9 pts=9 dev=24.38 tol=6.20 => CURVE
+  Section[10] (169.5,545.5)->(19.5,441.5)len=182.5 pts=12 dev=39.47 tol=7.30 => CURVE
+  Section[11] (19.5,441.5)->(59.5,365.5)len=85.9 pts=6 dev=10.90 tol=3.44 => CURVE
+  Section[12] (59.5,365.5)->(257.5,288.5)len=212.4 pts=9 dev=8.70 tol=8.50 => CURVE
+  Section[13] (257.5,288.5)->(261.5,256.5)len=32.2 pts=3 dev=2.73 tol=2.00 => CURVE
+  Section[14] (261.5,256.5)->(237.5,224.5)len=40.0 pts=3 dev=2.60 tol=2.00 => CURVE
+  Section[15] (237.5,224.5)->(174.5,206.5)len=65.5 pts=5 dev=4.53 tol=2.62 => CURVE
+  Section[16] (174.5,206.5)->(86.5,240.5)len=94.3 pts=6 dev=11.21 tol=3.77 => CURVE
+  Section[17] (86.5,240.5)->(74.5,277.5)len=38.9 pts=4 dev=2.03 tol=2.00 => CURVE
+  Section[21] (20.5,275.5)->(26.5,229.5)len=46.4 pts=3 dev=2.50 tol=2.00 => CURVE
+  Section[22] (26.5,229.5)->(201.5,155.5)len=190.0 pts=11 dev=32.82 tol=7.60 => CURVE
+    candidate u0=(1.000,0.000) u1=(0.137,0.991) err=5.76 gain=-2.14
+    candidate u0=(0.961,0.277) u1=(0.000,1.000) err=3.82 gain=-0.19
+    candidate u0=(0.961,0.277) u1=(0.137,0.991) err=5.44 gain=-1.81
+  fit_single_cubic: p0=(201.5,155.5) p3=(323.5,285.5) chord=178.3
+    u0=(1.000,0.000) u1=(0.000,1.000)
+    raw=(0.961,0.277)/(0.137,0.991) snap=(1.000,0.000)/(0.000,1.000)
+    sa=0.4405 sb=0.4390 ratio=1.00 err=3.62
+    h1=78.5 (44%) h2=78.3 (44%)
+  validate    depth=0 chord=178.3 max_dev=3.6 threshold=14.3 split_idx=2 points=11
+    candidate u0=(-0.275,0.962) u1=(-0.763,0.646) err=0.59 gain=0.68
+  fit_single_cubic: p0=(323.5,285.5) p3=(287.5,341.5) chord=66.6
+    u0=(0.000,1.000) u1=(-0.763,0.646)
+    raw=(-0.275,0.962)/(-0.763,0.646) snap=(0.000,1.000)/(-0.763,0.646)
+    sa=0.3020 sb=0.2860 ratio=1.06 err=1.27
+    h1=20.1 (30%) h2=19.0 (29%)
+  validate    depth=0 chord=66.6 max_dev=1.3 threshold=12.0 split_idx=2 points=5
+    candidate u0=(-1.000,0.000) u1=(-0.605,0.796) err=8.68 gain=-1.16
+    candidate u0=(-0.907,0.421) u1=(0.000,1.000) err=5.47 gain=2.05
+    candidate u0=(-0.907,0.421) u1=(-0.605,0.796) err=5.05 gain=2.46
+  fit_single_cubic: p0=(287.5,341.5) p3=(82.5,432.5) chord=224.3
+    u0=(-1.000,0.000) u1=(0.000,1.000)
+    raw=(-0.907,0.421)/(-0.605,0.796) snap=(-1.000,0.000)/(0.000,1.000)
+    sa=0.0595 sb=0.0890 ratio=1.50 err=7.52
+    h1=13.3 (6%) h2=20.0 (9%)
+  validate    depth=0 chord=224.3 max_dev=7.5 threshold=17.9 split_idx=6 points=11
+    candidate u0=(0.000,1.000) u1=(0.982,0.187) err=3.16 gain=-1.52
+    candidate u0=(0.170,0.985) u1=(1.000,0.000) err=3.05 gain=-1.41
+    candidate u0=(0.170,0.985) u1=(0.982,0.187) err=2.97 gain=-1.33
+  fit_single_cubic: p0=(82.5,432.5) p3=(156.5,494.5) chord=96.5
+    u0=(0.000,1.000) u1=(1.000,0.000)
+    raw=(0.170,0.985)/(0.982,0.187) snap=(0.000,1.000)/(1.000,0.000)
+    sa=0.3935 sb=0.5670 ratio=1.44 err=1.65
+    h1=38.0 (39%) h2=54.7 (57%)
+  validate    depth=0 chord=96.5 max_dev=1.6 threshold=12.0 split_idx=4 points=8
+    candidate u0=(1.000,0.000) u1=(0.401,-0.916) err=3.39 gain=-2.31
+    candidate u0=(0.983,-0.183) u1=(0.000,-1.000) err=5.09 gain=-4.00
+    candidate u0=(0.983,-0.183) u1=(0.401,-0.916) err=4.05 gain=-2.96
+  fit_single_cubic: p0=(156.5,494.5) p3=(253.5,435.5) chord=113.5
+    u0=(1.000,0.000) u1=(0.000,-1.000)
+    raw=(0.983,-0.183)/(0.401,-0.916) snap=(1.000,0.000)/(0.000,-1.000)
+    sa=0.4480 sb=0.3235 ratio=1.38 err=1.08
+    h1=50.9 (45%) h2=36.7 (32%)
+  validate    depth=0 chord=113.5 max_dev=1.1 threshold=12.0 split_idx=7 points=9
+    candidate u0=(0.000,1.000) u1=(-0.984,0.176) err=4.58 gain=-1.32
+    candidate u0=(-0.597,0.802) u1=(-1.000,0.000) err=4.03 gain=-0.77
+    candidate u0=(-0.597,0.802) u1=(-0.984,0.176) err=3.99 gain=-0.73
+  fit_single_cubic: p0=(304.5,469.5) p3=(169.5,545.5) chord=154.9
+    u0=(0.000,1.000) u1=(-1.000,0.000)
+    raw=(-0.597,0.802)/(-0.984,0.176) snap=(0.000,1.000)/(-1.000,0.000)
+    sa=0.2370 sb=0.3535 ratio=1.49 err=3.26
+    h1=36.7 (24%) h2=54.8 (35%)
+  validate    depth=0 chord=154.9 max_dev=3.3 threshold=12.4 split_idx=1 points=9
+    candidate u0=(-1.000,0.000) u1=(-0.331,-0.944) err=4.90 gain=-2.72
+    candidate u0=(-0.987,-0.159) u1=(0.000,-1.000) err=6.98 gain=-4.80
+    candidate u0=(-0.987,-0.159) u1=(-0.331,-0.944) err=6.04 gain=-3.86
+  fit_single_cubic: p0=(169.5,545.5) p3=(19.5,441.5) chord=182.5
+    u0=(-1.000,0.000) u1=(0.000,-1.000)
+    raw=(-0.987,-0.159)/(-0.331,-0.944) snap=(-1.000,0.000)/(0.000,-1.000)
+    sa=0.3520 sb=0.4595 ratio=1.31 err=2.18
+    h1=64.2 (35%) h2=83.9 (46%)
+  validate    depth=0 chord=182.5 max_dev=2.2 threshold=14.6 split_idx=9 points=12
+    candidate u0=(0.174,-0.985) u1=(0.707,-0.707) err=2.23 gain=-0.36
+  fit_single_cubic: p0=(19.5,441.5) p3=(59.5,365.5) chord=85.9
+    u0=(0.000,-1.000) u1=(0.707,-0.707)
+    raw=(0.174,-0.985)/(0.707,-0.707) snap=(0.000,-1.000)/(0.707,-0.707)
+    sa=0.5135 sb=0.4205 ratio=1.06 err=1.86
+    h1=34.2 (40%) h2=36.1 (42%)
+  validate    depth=0 chord=85.9 max_dev=1.9 threshold=12.0 split_idx=3 points=6
+    candidate u0=(1.000,0.000) u1=(0.868,-0.496) err=6.46 gain=3.06
+    candidate u0=(0.929,-0.369) u1=(1.000,0.000) err=9.33 gain=0.19
+    candidate u0=(0.929,-0.369) u1=(0.868,-0.496) err=3.77 gain=5.75
+  fit_single_cubic: p0=(59.5,365.5) p3=(257.5,288.5) chord=212.4
+    u0=(0.929,-0.369) u1=(0.868,-0.496)
+    raw=(0.929,-0.369)/(0.868,-0.496) snap=(1.000,0.000)/(1.000,0.000)
+    sa=0.7005 sb=0.5985 ratio=1.17 err=3.77
+    h1=148.8 (70%) h2=127.1 (60%)
+  validate    depth=0 chord=212.4 max_dev=3.8 threshold=17.0 split_idx=6 points=9
+    candidate u0=(0.371,-0.928) u1=(0.000,-1.000) err=0.82 gain=1.93
+  fit_single_cubic: p0=(257.5,288.5) p3=(261.5,256.5) chord=32.2
+    u0=(0.000,-1.000) u1=(0.000,-1.000)
+    raw=(0.371,-0.928)/(0.000,-1.000) snap=(0.000,-1.000)/(0.000,-1.000)
+    sa=0.1295 sb=0.1940 ratio=1.50 err=2.75
+    h1=4.2 (13%) h2=6.3 (19%)
+    candidate u0=(-0.471,-0.882) u1=(-0.685,-0.728) err=0.76 gain=0.05
+  fit_single_cubic: p0=(261.5,256.5) p3=(237.5,224.5) chord=40.0
+    u0=(0.000,-1.000) u1=(-0.685,-0.728)
+    raw=(-0.471,-0.882)/(-0.685,-0.728) snap=(0.000,-1.000)/(-0.685,-0.728)
+    sa=0.2320 sb=0.1990 ratio=1.29 err=0.80
+    h1=6.2 (15%) h2=8.0 (20%)
+    candidate u0=(-1.000,0.000) u1=(-0.995,-0.100) err=4.67 gain=-0.24
+    candidate u0=(-0.864,-0.504) u1=(-1.000,0.000) err=0.73 gain=3.70
+    candidate u0=(-0.864,-0.504) u1=(-0.995,-0.100) err=0.54 gain=3.88
+  fit_single_cubic: p0=(237.5,224.5) p3=(174.5,206.5) chord=65.5
+    u0=(-1.000,0.000) u1=(-1.000,0.000)
+    raw=(-0.864,-0.504)/(-0.995,-0.100) snap=(-1.000,0.000)/(-1.000,0.000)
+    sa=0.1965 sb=0.2945 ratio=1.50 err=4.43
+    h1=12.9 (20%) h2=19.3 (29%)
+  validate    depth=0 chord=65.5 max_dev=4.4 threshold=12.0 split_idx=2 points=5
+    candidate u0=(-1.000,0.000) u1=(-0.791,0.612) err=2.70 gain=7.95
+    candidate u0=(-0.995,0.100) u1=(-1.000,0.000) err=11.45 gain=-0.80
+    candidate u0=(-0.995,0.100) u1=(-0.791,0.612) err=2.64 gain=8.01
+  fit_single_cubic: p0=(174.5,206.5) p3=(86.5,240.5) chord=94.3
+    u0=(-0.995,0.100) u1=(-0.791,0.612)
+    raw=(-0.995,0.100)/(-0.791,0.612) snap=(-1.000,0.000)/(-1.000,0.000)
+    sa=0.7610 sb=0.5810 ratio=1.08 err=2.64
+    h1=48.3 (51%) h2=44.9 (48%)
+  validate    depth=0 chord=94.3 max_dev=2.6 threshold=12.0 split_idx=4 points=6
+    candidate u0=(0.000,1.000) u1=(-0.555,0.832) err=2.46 gain=-0.71
+    candidate u0=(-0.423,0.906) u1=(0.000,1.000) err=1.40 gain=0.35
+    candidate u0=(-0.423,0.906) u1=(-0.555,0.832) err=1.92 gain=-0.17
+  fit_single_cubic: p0=(86.5,240.5) p3=(74.5,277.5) chord=38.9
+    u0=(0.000,1.000) u1=(0.000,1.000)
+    raw=(-0.423,0.906)/(-0.555,0.832) snap=(0.000,1.000)/(0.000,1.000)
+    sa=0.1965 sb=0.2945 ratio=1.50 err=1.75
+    h1=7.6 (20%) h2=11.5 (29%)
+    candidate u0=(0.000,-1.000) u1=(0.254,-0.967) err=0.46 gain=1.76
+    candidate u0=(0.037,-0.999) u1=(0.000,-1.000) err=2.46 gain=-0.24
+    candidate u0=(0.037,-0.999) u1=(0.254,-0.967) err=0.73 gain=1.49
+  fit_single_cubic: p0=(20.5,275.5) p3=(26.5,229.5) chord=46.4
+    u0=(0.000,-1.000) u1=(0.000,-1.000)
+    raw=(0.037,-0.999)/(0.254,-0.967) snap=(0.000,-1.000)/(0.000,-1.000)
+    sa=0.7610 sb=0.5075 ratio=1.50 err=2.22
+    h1=35.3 (76%) h2=23.5 (51%)
+    candidate u0=(0.000,-1.000) u1=(1.000,-0.014) err=5.01 gain=-0.16
+    candidate u0=(0.586,-0.810) u1=(1.000,0.000) err=4.29 gain=0.56
+    candidate u0=(0.586,-0.810) u1=(1.000,-0.014) err=4.37 gain=0.48
+  fit_single_cubic: p0=(26.5,229.5) p3=(201.5,155.5) chord=190.0
+    u0=(0.000,-1.000) u1=(1.000,0.000)
+    raw=(0.586,-0.810)/(1.000,-0.014) snap=(0.000,-1.000)/(1.000,0.000)
+    sa=0.3075 sb=0.3550 ratio=1.15 err=4.85
+    h1=58.4 (31%) h2=67.5 (36%)
+  validate    depth=0 chord=190.0 max_dev=4.9 threshold=15.2 split_idx=2 points=11
+  Trace       1 contours → 15 curves + 8 lines  (scale ×1.55)
+  Clean       direction · grid snap · H/V snap
+  Pre-repos   bbox x=[30.0, 502.0] y=[-14.0, 592.0]
+  Reposition  shift=(34.0, 0.0)  lsb=64.0
+  Validate    extrema_fixed=0 divergence_splits=0
+  Result      1 contours (1 outer, 0 counter)
+              53 points (23 on-curve) · width 536  (25ms)
+
+  ✓ /Users/eli/GH/repos/img2bez/autoresearch/inspect/s-visible-strict-debug/output.ufo
+
+  Raster IoU  93.2%  (overlap=111674 traced=115379 ref=116058)
+  Diff        /Users/eli/GH/repos/img2bez/autoresearch/inspect/s-visible-strict-debug/s_raster_diff.png
+
+  Eval vs /Users/eli/GH/repos/img2bez/autoresearch/reference.ufo/glyphs/s.glif
+
+  Scale         472x606 vs 472x608  (1.00x)                  0.996
+  Shape         Hausdorff 12.5   mean 4.8    (normalized)      0.687
+  Points        24 vs 23 on-curve  (×1.04)                   0.957
+  Segments      15c+8l vs 12c+10l  (0.35 vs 0.45)            0.893
+  H/V handles   24/30  (80%)                                 0.800
+  Grid (2)      24/24  (100%)                                 1.000
+  Contours      1 vs 1                                       1.000
+
+  Overall       0.861
+  Render      src=344x700 img_scale=1.0857 font_scale=1.5543 s=0.698529
+  Render      rendered=373x760 ox=213 oy=20 padding=20
+  Render      dx=34.0 dy=0.0 y_offset=-256.0
+  Render      tx=189.25 ty=601.18
+  Compare     /Users/eli/GH/repos/img2bez/autoresearch/inspect/s-visible-strict-debug/s_comparison.png
+

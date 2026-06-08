@@ -1,0 +1,100 @@
+
+  img2bez · S
+
+  Threshold   Otsu = 127
+  Load        427x700 px, Otsu threshold
+=== polygon_to_bezpath debug (contour with 125 vertices) ===
+  Total polygon vertices: 125
+  Corners (12):
+    corner[30] = (107.5, 555.5)  alpha=0.892
+    corner[33] = (130.5, 591.5)  alpha=0.825
+    corner[37] = (228.5, 606.5)  alpha=0.830
+    corner[45] = (324.5, 524.5)  alpha=0.843
+    corner[46] = (333.5, 515.5)  alpha=1.135
+    corner[47] = (379.5, 516.5)  alpha=1.135
+    corner[48] = (389.5, 526.5)  alpha=1.029
+    corner[61] = (172.5, 668.5)  alpha=0.824
+    corner[94] = (313.5, 235.5)  alpha=0.889
+    corner[109] = (75.5, 333.5)  alpha=1.135
+    corner[110] = (29.5, 332.5)  alpha=1.119
+    corner[111] = (20.5, 323.5)  alpha=1.086
+  Transitions (12):
+    transition[27] = (121.5, 500.5)  alpha=0.577
+    transition[30] = (107.5, 555.5)  alpha=0.892
+    transition[45] = (324.5, 524.5)  alpha=0.843
+    transition[49] = (388.5, 539.5)  alpha=0.000
+    transition[90] = (339.5, 302.5)  alpha=0.519
+    transition[91] = (339.5, 278.5)  alpha=0.750
+    transition[92] = (335.5, 264.5)  alpha=0.232
+    transition[94] = (313.5, 235.5)  alpha=0.889
+    transition[95] = (292.5, 225.5)  alpha=0.373
+    transition[97] = (248.5, 217.5)  alpha=0.582
+    transition[109] = (75.5, 333.5)  alpha=1.135
+    transition[113] = (25.5, 283.5)  alpha=0.000
+  Final split_points (21):
+    split[0] = (229.5, 154.4)  [extremum]
+    split[11] = (406.5, 282.5)  [extremum]
+    split[27] = (121.5, 500.5)  [transition]
+    split[30] = (107.5, 555.5)  [corner]
+    split[33] = (130.5, 591.5)  [corner]
+    split[37] = (228.5, 606.5)  [corner]
+    split[45] = (324.5, 524.5)  [corner]
+    split[46] = (333.5, 515.5)  [corner]
+    split[47] = (379.5, 516.5)  [corner]
+    split[48] = (389.5, 526.5)  [corner]
+    split[61] = (172.5, 668.5)  [corner]
+    split[71] = (39.5, 549.5)  [extremum]
+    split[77] = (82.5, 443.5)  [extremum]
+    split[90] = (339.5, 302.5)  [transition]
+    split[92] = (335.5, 264.5)  [transition]
+    split[94] = (313.5, 235.5)  [corner]
+    split[97] = (248.5, 217.5)  [transition]
+    split[109] = (75.5, 333.5)  [corner]
+    split[110] = (29.5, 332.5)  [corner]
+    split[111] = (20.5, 323.5)  [corner]
+    split[113] = (25.5, 283.5)  [transition]
+===
+  Section[0] (229.5,154.4)->(406.5,282.5)len=218.5 pts=12 dev=44.91 tol=8.74 => CURVE
+  Section[1] (406.5,282.5)->(121.5,500.5)len=358.8 pts=17 dev=66.34 tol=14.35 => CURVE
+  Section[2] (121.5,500.5)->(130.5,591.5)len=91.4 pts=7 dev=19.35 tol=3.66 => CURVE
+  Section[3] (130.5,591.5)->(228.5,606.5)len=99.1 pts=5 dev=7.40 tol=3.97 => CURVE
+  Section[4] (228.5,606.5)->(324.5,524.5)len=126.3 pts=9 dev=21.26 tol=5.05 => CURVE
+  Section[8] (389.5,526.5)->(172.5,668.5)len=259.3 pts=14 dev=58.32 tol=10.37 => CURVE
+  Section[9] (172.5,668.5)->(39.5,549.5)len=178.5 pts=11 dev=34.44 tol=7.14 => CURVE
+  Section[10] (39.5,549.5)->(82.5,443.5)len=114.4 pts=7 dev=14.79 tol=4.58 => CURVE
+  Section[11] (82.5,443.5)->(339.5,302.5)len=293.1 pts=14 dev=32.15 tol=11.73 => CURVE
+  Section[12] (339.5,302.5)->(335.5,264.5)len=38.2 pts=3 dev=2.51 tol=2.00 => CURVE
+  Section[13] (335.5,264.5)->(313.5,235.5)len=36.4 pts=3 dev=2.28 tol=2.00 => CURVE
+  Section[14] (313.5,235.5)->(248.5,217.5)len=67.4 pts=4 dev=4.05 tol=2.70 => CURVE
+  Section[15] (248.5,217.5)->(75.5,333.5)len=208.3 pts=13 dev=41.60 tol=8.33 => CURVE
+  Section[18] (20.5,323.5)->(25.5,283.5)len=40.3 pts=3 dev=1.86 tol=2.00 => LINE
+  Section[19] (25.5,283.5)->(229.5,154.4)len=241.4 pts=13 dev=42.08 tol=9.66 => CURVE
+  Trace       1 contours → 14 curves + 6 lines  (scale ×1.55)
+  Clean       direction · grid snap · H/V snap
+  Pre-repos   bbox x=[32.0, 632.0] y=[-16.0, 784.0]
+  Reposition  shift=(32.0, 0.0)  lsb=64.0
+  Result      1 contours (1 outer, 0 counter)
+              48 points (20 on-curve) · width 664  (14ms)
+
+  ✓ /Users/eli/GH/repos/img2bez/autoresearch/inspect/S-transition055-debug/output.ufo
+
+  Raster IoU  87.5%  (overlap=93546 traced=101432 ref=98969)
+  Diff        /Users/eli/GH/repos/img2bez/autoresearch/inspect/S-transition055-debug/S_raster_diff.png
+
+  Eval vs /Users/eli/GH/repos/img2bez/autoresearch/reference.ufo/glyphs/S_.glif
+
+  Scale         600x800 vs 600x800  (1.00x)                  1.000
+  Shape         Hausdorff 30.7   mean 8.5    (normalized)      0.233
+  Points        21 vs 21 on-curve  (×1.00)                   1.000
+  Segments      14c+6l vs 12c+8l  (0.30 vs 0.40)            0.900
+  H/V handles   26/28  (93%)                                 0.929
+  Grid (2)      21/21  (100%)                                 1.000
+  Contours      1 vs 1                                       1.000
+
+  Overall       0.749
+  Render      src=427x700 img_scale=1.0857 font_scale=1.5543 s=0.698529
+  Render      rendered=463x760 ox=168 oy=20 padding=20
+  Render      dx=32.0 dy=0.0 y_offset=-256.0
+  Render      tx=145.65 ty=601.18
+  Compare     /Users/eli/GH/repos/img2bez/autoresearch/inspect/S-transition055-debug/S_comparison.png
+

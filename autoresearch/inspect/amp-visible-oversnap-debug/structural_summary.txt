@@ -1,0 +1,5 @@
+mean_structural_score: 0.883
+glyphs_ok: 1
+glyphs_failed: 0
+
+ampersand: score=0.883 oncurves=40/35 segments=19c+21l/16c+19l hv=0.789 matched=30/35 diag=0/0
