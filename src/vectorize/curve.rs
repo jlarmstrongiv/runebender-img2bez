@@ -18,6 +18,13 @@ use super::polygon::Polygon;
 /// crossbar); above it the region is curved.
 const CURVATURE_TRANSITION_THRESHOLD: f64 = 0.50;
 
+/// Large, smooth contours tend to create extra staircase transition points
+/// with the default threshold. Use a slightly stricter transition cutoff only
+/// for those high-complexity contours; smaller contours need the lower cutoff
+/// to preserve joins in glyphs like `a` and `n`.
+const COMPLEX_CONTOUR_MIN_VERTICES: usize = 100;
+const COMPLEX_CONTOUR_TRANSITION_THRESHOLD: f64 = 0.55;
+
 /// Minimum chord length (in polygon-coordinate units) between adjacent
 /// split points. Sections shorter than this are candidates for removal
 /// to avoid creating tiny no-man's-land segments.
@@ -299,7 +306,12 @@ pub fn polygon_to_bezpath(poly: &Polygon, params: &CurveParams) -> BezPath {
     // Find curvature transitions: where the polygon changes from
     // straight (alpha ≈ 0) to curved or vice versa. These are
     // the natural split points at stem/crossbar boundaries.
-    let transitions = find_curvature_transitions(&alphas, CURVATURE_TRANSITION_THRESHOLD);
+    let transition_threshold = if m >= COMPLEX_CONTOUR_MIN_VERTICES {
+        COMPLEX_CONTOUR_TRANSITION_THRESHOLD
+    } else {
+        CURVATURE_TRANSITION_THRESHOLD
+    };
+    let transitions = find_curvature_transitions(&alphas, transition_threshold);
 
     // Build split points: corners + ALL transitions.
     // Corners and transitions serve different structural purposes:

@@ -123,11 +123,10 @@ RUN_LABEL=current-transition050 ./autoresearch/run_structural_gate.sh
 
 This runs the focused loop, archives the current result under
 `autoresearch/runs/<RUN_LABEL>`, then applies the focused structural gate to
-that exact archive. This script now uses the tracked
-`autoresearch/baselines/transition050.tsv` checkpoint as a regression baseline,
-so a candidate must be at least as good as the current known-good structure.
-Use `compare_structural_runs.py` to inspect possible improvements beyond that
-floor.
+that exact archive. The script uses `autoresearch/baselines/current.tsv` as the
+regression baseline, so a candidate must be at least as good as the current
+known-good structure. Use `compare_structural_runs.py` to inspect possible
+improvements beyond that floor.
 
 ## Current Findings
 
@@ -149,3 +148,8 @@ floor.
   `S`, and `n`. `1.00` passes the old gate but is still worse than the
   `transition050` checkpoint. Future work should use a narrower cluster rule,
   not a broader global alpha threshold.
+- Raising `CURVATURE_TRANSITION_THRESHOLD` globally from `0.50` to `0.55`
+  improves `S` and slightly improves `ampersand`, but regresses `a`, `R`, and
+  `n`. A contour-complexity rule is safer: use `0.55` only for contours with at
+  least 100 polygon vertices. This improves `S` from `0.850` to `0.878` while
+  leaving the rest of the focused set unchanged against `transition050`.

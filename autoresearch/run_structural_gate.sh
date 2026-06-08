@@ -6,7 +6,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUN_LABEL="${RUN_LABEL:-current-gate}"
-BASELINE="${BASELINE:-$SCRIPT_DIR/baselines/transition050.tsv}"
+BASELINE="${BASELINE:-$SCRIPT_DIR/baselines/current.tsv}"
 
 RUN_LABEL="$RUN_LABEL" "$SCRIPT_DIR/run_structural_loop.sh" "$@"
 
