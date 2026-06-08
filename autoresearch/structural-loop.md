@@ -58,6 +58,12 @@ Improve `mean_structural_score` and the weakest glyphs without letting raster
 IoU collapse. When a change improves the structural score but hurts IoU, inspect
 the overlays before deciding whether to keep it.
 
+The point-structure target follows the same practical drawing rules described
+in OH no Type's "Drawing Vectors": use as few points as possible, place smooth
+on-curve points at extrema, add inflection points where curves change direction,
+keep handles horizontal or vertical wherever possible, and reserve clustered or
+diagonal-handle points for true corners and terminals.
+
 ## Step-Through Process
 
 1. Run the focused loop.
@@ -117,7 +123,11 @@ RUN_LABEL=current-transition050 ./autoresearch/run_structural_gate.sh
 
 This runs the focused loop, archives the current result under
 `autoresearch/runs/<RUN_LABEL>`, then applies the focused structural gate to
-that exact archive.
+that exact archive. This script now uses the tracked
+`autoresearch/baselines/transition050.tsv` checkpoint as a regression baseline,
+so a candidate must be at least as good as the current known-good structure.
+Use `compare_structural_runs.py` to inspect possible improvements beyond that
+floor.
 
 ## Current Findings
 
@@ -134,3 +144,8 @@ that exact archive.
   `94.70%`, mean vector score from `0.824` to `0.859`, and mean structural
   score from `0.859` to `0.893`. The strongest gains are `s`, `e`, `R`, and
   `ampersand`; `a` is the only focused glyph that regresses structurally.
+- Raising `FALSE_CORNER_GENUINE_ALPHA` globally is not enough. `1.10` improves
+  `s` relative to the original baseline but damages `ampersand`, `a`, `e`,
+  `S`, and `n`. `1.00` passes the old gate but is still worse than the
+  `transition050` checkpoint. Future work should use a narrower cluster rule,
+  not a broader global alpha threshold.
