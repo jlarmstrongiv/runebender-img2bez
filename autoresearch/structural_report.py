@@ -22,6 +22,7 @@ DEFAULT_GLYPHS = ["ampersand", "a", "e", "s", "R", "O", "S", "n"]
 DIAGNOSTICS_RE = re.compile(
     r"Validate\s+extrema_fixed=(?P<extrema>\d+)\s+divergence_splits=(?P<splits>\d+)"
     r"(?:\s+tangent_overrides=(?P<strong>\d+)/(?P<clean>\d+)/(?P<visible>\d+))?"
+    r"(?:\s+final_divergences=(?P<final>\d+))?"
 )
 
 
@@ -142,6 +143,7 @@ def read_trace_diagnostics(out_dir: Path, glyph_name: str) -> dict[str, int]:
         "strong_tangent_overrides": 0,
         "clean_tangent_overrides": 0,
         "visible_tangent_overrides": 0,
+        "final_outline_divergences": 0,
     }
     if not path.exists():
         return diagnostics
@@ -154,6 +156,7 @@ def read_trace_diagnostics(out_dir: Path, glyph_name: str) -> dict[str, int]:
     diagnostics["strong_tangent_overrides"] = int(match.group("strong") or 0)
     diagnostics["clean_tangent_overrides"] = int(match.group("clean") or 0)
     diagnostics["visible_tangent_overrides"] = int(match.group("visible") or 0)
+    diagnostics["final_outline_divergences"] = int(match.group("final") or 0)
     return diagnostics
 
 
@@ -410,6 +413,7 @@ def write_tsv(path: Path, rows: list[dict[str, object]]) -> None:
         "strong_tangent_overrides",
         "clean_tangent_overrides",
         "visible_tangent_overrides",
+        "final_outline_divergences",
         "note",
     ]
     with open(path, "w", encoding="utf-8") as f:
@@ -432,7 +436,8 @@ def write_summary(path: Path, rows: list[dict[str, object]]) -> None:
                 f"oncurves={row['oncurves']} segments={row['segments']} "
                 f"hv={float(row['hv']):.3f} matched={row['ref_oncurves_matched']} "
                 f"diag={row.get('missed_extrema_fixed', 0)}/{row.get('high_deviation_splits', 0)} "
-                f"tangent={row.get('strong_tangent_overrides', 0)}/{row.get('clean_tangent_overrides', 0)}/{row.get('visible_tangent_overrides', 0)}\n"
+                f"tangent={row.get('strong_tangent_overrides', 0)}/{row.get('clean_tangent_overrides', 0)}/{row.get('visible_tangent_overrides', 0)} "
+                f"final={row.get('final_outline_divergences', 0)}\n"
             )
 
 
@@ -446,7 +451,8 @@ def print_summary(rows: list[dict[str, object]]) -> None:
             f"oncurves={row['oncurves']:<7} segments={row['segments']:<12} "
             f"hv={float(row['hv']):.3f} matched={row['ref_oncurves_matched']} "
             f"diag={row.get('missed_extrema_fixed', 0)}/{row.get('high_deviation_splits', 0)} "
-            f"tangent={row.get('strong_tangent_overrides', 0)}/{row.get('clean_tangent_overrides', 0)}/{row.get('visible_tangent_overrides', 0)}"
+            f"tangent={row.get('strong_tangent_overrides', 0)}/{row.get('clean_tangent_overrides', 0)}/{row.get('visible_tangent_overrides', 0)} "
+            f"final={row.get('final_outline_divergences', 0)}"
         )
 
 

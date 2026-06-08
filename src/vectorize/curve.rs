@@ -101,6 +101,15 @@ const DIVERGENCE_ABS_TOLERANCE: f64 = 12.0;
 const DIVERGENCE_REL_TOLERANCE: f64 = 0.08;
 const DIVERGENCE_MIN_SPLIT_CHORD: f64 = 180.0;
 
+/// Final whole-contour divergence guard. Most repairs happen section-by-
+/// section, but missed corners can still create a globally wrong shape. This
+/// diagnostic is intentionally conservative: it only flags large visual
+/// misses, not ordinary fitting error.
+const FINAL_DIVERGENCE_ABS_TOLERANCE: f64 = 18.0;
+const FINAL_DIVERGENCE_REL_TOLERANCE: f64 = 0.035;
+const FINAL_PATH_LINE_SAMPLE_STEP: f64 = 6.0;
+const FINAL_PATH_CURVE_SAMPLES: usize = 64;
+
 /// Minimum prominence for promoting a fitted cubic's interior x/y extrema to
 /// an on-curve point. The relative threshold scales with section chord.
 const EXTREMA_PROMINENCE_ABS: f64 = 4.0;
@@ -561,6 +570,7 @@ pub fn polygon_to_bezpath_with_diagnostics(
     // Snap nearly-H/V lines to exact H/V, and merge consecutive
     // collinear lines into single lines.
     snap_and_merge_lines(&mut path);
+    validate_final_outline_divergence(&path, v, &mut diagnostics);
 
     (path, diagnostics)
 }
@@ -1833,6 +1843,156 @@ fn distance_points(a: Point, b: Point) -> f64 {
     ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
 }
 
+fn validate_final_outline_divergence(
+    path: &BezPath,
+    source: &[(f64, f64)],
+    diagnostics: &mut TraceDiagnostics,
+) {
+    if source.len() < 3 {
+        return;
+    }
+
+    let final_deviation = symmetric_path_deviation(path, source);
+    let threshold = FINAL_DIVERGENCE_ABS_TOLERANCE
+        .max(polygon_bbox_diagonal(source) * FINAL_DIVERGENCE_REL_TOLERANCE);
+
+    if std::env::var("IMG2BEZ_DEBUG_FINAL_VALIDATE").is_ok() {
+        eprintln!(
+            "  final-validate dev={:.1} threshold={:.1}",
+            final_deviation, threshold,
+        );
+    }
+
+    if final_deviation > threshold {
+        diagnostics.final_outline_divergences += 1;
+    }
+}
+
+fn symmetric_path_deviation(path: &BezPath, source: &[(f64, f64)]) -> f64 {
+    let samples = sample_bezpath(path);
+    if samples.len() < 2 || source.len() < 2 {
+        return 0.0;
+    }
+
+    let mut max_source_to_path = 0.0_f64;
+    for &(x, y) in source {
+        let d = distance_to_closed_point_polyline(Point::new(x, y), &samples);
+        max_source_to_path = max_source_to_path.max(d);
+    }
+
+    let mut max_path_to_source = 0.0_f64;
+    for sample in samples {
+        let d = distance_to_closed_tuple_polyline(sample, source);
+        max_path_to_source = max_path_to_source.max(d);
+    }
+
+    max_source_to_path.max(max_path_to_source)
+}
+
+fn sample_bezpath(path: &BezPath) -> Vec<Point> {
+    let mut samples = Vec::new();
+    let mut start = None;
+    let mut cursor = None;
+
+    for el in path.elements() {
+        match *el {
+            PathEl::MoveTo(p) => {
+                samples.push(p);
+                start = Some(p);
+                cursor = Some(p);
+            }
+            PathEl::LineTo(p) => {
+                if let Some(from) = cursor {
+                    push_line_samples(&mut samples, from, p);
+                } else {
+                    samples.push(p);
+                }
+                cursor = Some(p);
+            }
+            PathEl::CurveTo(p1, p2, p3) => {
+                if let Some(p0) = cursor {
+                    for i in 1..=FINAL_PATH_CURVE_SAMPLES {
+                        let t = i as f64 / FINAL_PATH_CURVE_SAMPLES as f64;
+                        samples.push(cubic_point(p0, p1, p2, p3, t));
+                    }
+                } else {
+                    samples.push(p3);
+                }
+                cursor = Some(p3);
+            }
+            PathEl::QuadTo(_, p) => {
+                if let Some(from) = cursor {
+                    push_line_samples(&mut samples, from, p);
+                } else {
+                    samples.push(p);
+                }
+                cursor = Some(p);
+            }
+            PathEl::ClosePath => {
+                if let (Some(from), Some(to)) = (cursor, start) {
+                    push_line_samples(&mut samples, from, to);
+                    cursor = Some(to);
+                }
+            }
+        }
+    }
+
+    samples
+}
+
+fn push_line_samples(samples: &mut Vec<Point>, from: Point, to: Point) {
+    let distance = distance_points(from, to);
+    let steps = (distance / FINAL_PATH_LINE_SAMPLE_STEP).ceil().max(1.0) as usize;
+    for i in 1..=steps {
+        let t = i as f64 / steps as f64;
+        samples.push(lerp_point(from, to, t));
+    }
+}
+
+fn distance_to_closed_point_polyline(p: Point, polyline: &[Point]) -> f64 {
+    let mut best = f64::MAX;
+    for segment in polyline.windows(2) {
+        best = best.min(distance_point_to_segment(p, segment[0], segment[1]));
+    }
+    if let (Some(&first), Some(&last)) = (polyline.first(), polyline.last()) {
+        best = best.min(distance_point_to_segment(p, last, first));
+    }
+    best
+}
+
+fn distance_to_closed_tuple_polyline(p: Point, polyline: &[(f64, f64)]) -> f64 {
+    let mut best = f64::MAX;
+    for segment in polyline.windows(2) {
+        best = best.min(distance_point_to_segment(
+            p,
+            Point::new(segment[0].0, segment[0].1),
+            Point::new(segment[1].0, segment[1].1),
+        ));
+    }
+    if let (Some(&(fx, fy)), Some(&(lx, ly))) = (polyline.first(), polyline.last()) {
+        best = best.min(distance_point_to_segment(
+            p,
+            Point::new(lx, ly),
+            Point::new(fx, fy),
+        ));
+    }
+    best
+}
+
+fn polygon_bbox_diagonal(points: &[(f64, f64)]) -> f64 {
+    let mut min_x = f64::MAX;
+    let mut max_x = f64::MIN;
+    let mut min_y = f64::MAX;
+    let mut max_y = f64::MIN;
+    for &(x, y) in points {
+        min_x = min_x.min(x);
+        max_x = max_x.max(x);
+        min_y = min_y.min(y);
+        max_y = max_y.max(y);
+    }
+    ((max_x - min_x).powi(2) + (max_y - min_y).powi(2)).sqrt()
+}
+
 /// Search a grid of (sa, sb) handle-length factors for the
 /// combination that minimizes Hausdorff distance to the raw
 /// polyline. Returns updated (best_sa, best_sb, best_err).
@@ -2442,5 +2602,25 @@ mod tests {
             Some(DiagonalCandidateReason::Visible)
         );
         assert_eq!(diagonal_candidate_reason(7.09, 4.54, 231.8, false), None);
+    }
+
+    #[test]
+    fn final_outline_guard_flags_major_right_angle_miss_without_replacing_path() {
+        let source = vec![(0.0, 0.0), (0.0, 120.0), (120.0, 120.0)];
+        let mut bad = BezPath::new();
+        bad.move_to(Point::new(0.0, 0.0));
+        bad.curve_to(
+            Point::new(80.0, 0.0),
+            Point::new(120.0, 40.0),
+            Point::new(120.0, 120.0),
+        );
+        bad.push(PathEl::ClosePath);
+
+        let mut diagnostics = TraceDiagnostics::default();
+        let original_elements = bad.elements().to_vec();
+        validate_final_outline_divergence(&bad, &source, &mut diagnostics);
+
+        assert_eq!(diagnostics.final_outline_divergences, 1);
+        assert_eq!(bad.elements(), original_elements.as_slice());
     }
 }
