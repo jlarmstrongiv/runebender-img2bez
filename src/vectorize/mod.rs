@@ -15,6 +15,7 @@ use kurbo::{Affine, BezPath, Vec2};
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
+use crate::TraceDiagnostics;
 use crate::config::TracingConfig;
 
 /// Fraction of image dimensions a contour's bounding box must span to be
@@ -23,6 +24,14 @@ const FRAME_CONTOUR_THRESHOLD: f64 = 0.9;
 
 /// Run the full vectorization pipeline: binary image → font-unit BezPaths.
 pub fn trace(gray: &GrayImage, config: &TracingConfig) -> Vec<BezPath> {
+    trace_with_diagnostics(gray, config).0
+}
+
+/// Run the full vectorization pipeline and return post-fit validation counters.
+pub fn trace_with_diagnostics(
+    gray: &GrayImage,
+    config: &TracingConfig,
+) -> (Vec<BezPath>, TraceDiagnostics) {
     let (image_width, image_height) = gray.dimensions();
     let height = image_height as f64;
     let scale = config.target_height / height;
@@ -83,32 +92,42 @@ pub fn trace(gray: &GrayImage, config: &TracingConfig) -> Vec<BezPath> {
         Affine::scale(scale) * Affine::translate(Vec2::new(0.0, config.y_offset / scale));
 
     #[cfg(feature = "parallel")]
-    let paths: Vec<BezPath> = polygons
+    let traced: Vec<(BezPath, TraceDiagnostics)> = polygons
         .par_iter()
         .map(|poly| trace_polygon(poly, &params, transform))
         .collect();
 
     #[cfg(not(feature = "parallel"))]
-    let paths: Vec<BezPath> = polygons
+    let traced: Vec<(BezPath, TraceDiagnostics)> = polygons
         .iter()
         .map(|poly| trace_polygon(poly, &params, transform))
         .collect();
 
-    paths
+    let mut diagnostics = TraceDiagnostics::default();
+    let mut paths = Vec::with_capacity(traced.len());
+    for (path, path_diagnostics) in traced {
+        diagnostics.merge(path_diagnostics);
+        paths.push(path);
+    }
+
+    (paths, diagnostics)
 }
 
 fn trace_polygon(
     poly: &polygon::Polygon,
     params: &curve::CurveParams,
     transform: Affine,
-) -> BezPath {
-    let mut path = if params.smooth_only {
-        smooth_fit::polygon_to_smooth_bezpath(poly, params.accuracy)
+) -> (BezPath, TraceDiagnostics) {
+    let (mut path, diagnostics) = if params.smooth_only {
+        (
+            smooth_fit::polygon_to_smooth_bezpath(poly, params.accuracy),
+            TraceDiagnostics::default(),
+        )
     } else {
-        curve::polygon_to_bezpath(poly, params)
+        curve::polygon_to_bezpath_with_diagnostics(poly, params)
     };
     path.apply_affine(transform);
-    path
+    (path, diagnostics)
 }
 
 /// Check if a pixel path is the image frame (bounding box covers >90% of image).

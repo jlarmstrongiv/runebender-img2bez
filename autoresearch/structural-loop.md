@@ -153,3 +153,10 @@ improvements beyond that floor.
   `n`. A contour-complexity rule is safer: use `0.55` only for contours with at
   least 100 polygon vertices. This improves `S` from `0.850` to `0.878` while
   leaving the rest of the focused set unchanged against `transition050`.
+- `extrema-deviation-guard` adds post-fit validation without changing trace
+  parameters: meaningful cubic extrema are promoted to on-curve points, severe
+  long-section cubic divergence is split/refit with bounded recursion, and
+  nearly-straight fitted cubics are demoted back to lines. The focused gate
+  passes with mean structural score `0.898` (from current `0.896`), improving
+  `ampersand`, `a`, and `s` with no protected-glyph regressions. The user's
+  `&.png` app trace case reports `extrema_fixed=1 divergence_splits=3`.

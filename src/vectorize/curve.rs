@@ -9,6 +9,8 @@ use std::collections::HashSet;
 
 use kurbo::{BezPath, PathEl, Point, fit_to_bezpath_opt, simplify::SimplifyBezPath};
 
+use crate::TraceDiagnostics;
+
 use super::polygon::Polygon;
 
 // ── Named constants ──────────────────────────────────────
@@ -82,6 +84,23 @@ const MAX_HANDLE_RATIO: f64 = 1.5;
 /// Number of samples along a cubic for Hausdorff error measurement.
 /// Higher = more accurate error but slower grid search.
 const CURVE_DEVIATION_SAMPLES: usize = 96;
+
+/// Maximum recursive splits added by post-fit validation for one original
+/// curve section. This catches wild cubic bowing without runaway point growth.
+const MAX_VALIDATION_SPLIT_DEPTH: usize = 2;
+
+/// Absolute and relative divergence thresholds for post-fit validation,
+/// measured in polygon-coordinate units before the font transform.
+const DIVERGENCE_ABS_TOLERANCE: f64 = 12.0;
+const DIVERGENCE_REL_TOLERANCE: f64 = 0.08;
+const DIVERGENCE_MIN_SPLIT_CHORD: f64 = 180.0;
+
+/// Minimum prominence for promoting a fitted cubic's interior x/y extrema to
+/// an on-curve point. The relative threshold scales with section chord.
+const EXTREMA_PROMINENCE_ABS: f64 = 4.0;
+const EXTREMA_PROMINENCE_REL: f64 = 0.015;
+const EXTREMA_MIN_T: f64 = 0.05;
+const EXTREMA_MAX_T: f64 = 0.95;
 
 /// H/V snap threshold for line segments: if one axis delta is less than
 /// this fraction of the other, snap the minor axis to zero.
@@ -267,10 +286,18 @@ fn find_segment_extrema(
 /// 6. **Pass 2: emit** — lines become `LineTo`, curves get a single cubic
 ///    fit via `fit_single_cubic()`, then H/V snap + collinear merge.
 pub fn polygon_to_bezpath(poly: &Polygon, params: &CurveParams) -> BezPath {
+    polygon_to_bezpath_with_diagnostics(poly, params).0
+}
+
+/// Convert a polygon to a BezPath and report post-fit validation counters.
+pub fn polygon_to_bezpath_with_diagnostics(
+    poly: &Polygon,
+    params: &CurveParams,
+) -> (BezPath, TraceDiagnostics) {
     debug_assert!(poly.vertices.len() >= 3);
     let m = poly.vertices.len();
     if m < 3 {
-        return BezPath::new();
+        return (BezPath::new(), TraceDiagnostics::default());
     }
 
     let v = &poly.vertices;
@@ -283,12 +310,15 @@ pub fn polygon_to_bezpath(poly: &Polygon, params: &CurveParams) -> BezPath {
             path.line_to(Point::new(x, y));
         }
         path.push(PathEl::ClosePath);
-        return path;
+        return (path, TraceDiagnostics::default());
     }
 
     // Fit the whole polygon using kurbo's global optimizer.
     if params.global_fit || std::env::var("IMG2BEZ_DEBUG_FIT_OPT").is_ok() {
-        return fit_smooth_closed(v, params.accuracy);
+        return (
+            fit_smooth_closed(v, params.accuracy),
+            TraceDiagnostics::default(),
+        );
     }
 
     // Compute alpha for each vertex.
@@ -373,17 +403,22 @@ pub fn polygon_to_bezpath(poly: &Polygon, params: &CurveParams) -> BezPath {
     if split_points.is_empty() {
         // No corners or extrema: smooth cyclically then fit entire closed curve.
         let smoothed = laplacian_smooth(v, params.smooth_iterations, true);
-        return fit_smooth_closed(&smoothed, params.accuracy);
+        return (
+            fit_smooth_closed(&smoothed, params.accuracy),
+            TraceDiagnostics::default(),
+        );
     }
 
     // Pass 0: remove false-corner clusters (staircase artifacts from low alphamax).
     // Moderate corners with very short sections on both sides are suppressed.
-    let mut split_points =
-        filter_false_corners(&split_points, v, &alphas, params.alphamax);
+    let mut split_points = filter_false_corners(&split_points, v, &alphas, params.alphamax);
 
     if split_points.is_empty() {
         let smoothed = laplacian_smooth(v, params.smooth_iterations, true);
-        return fit_smooth_closed(&smoothed, params.accuracy);
+        return (
+            fit_smooth_closed(&smoothed, params.accuracy),
+            TraceDiagnostics::default(),
+        );
     }
 
     // Two-pass fitting: first classify all sections, then fit curves
@@ -451,6 +486,7 @@ pub fn polygon_to_bezpath(poly: &Polygon, params: &CurveParams) -> BezPath {
 
     // Pass 2: emit path elements.
     let mut path = BezPath::new();
+    let mut diagnostics = TraceDiagnostics::default();
     let first = v[split_points[0]];
     path.move_to(Point::new(first.0, first.1));
 
@@ -461,7 +497,9 @@ pub fn polygon_to_bezpath(poly: &Polygon, params: &CurveParams) -> BezPath {
             let p = v[end_idx];
             path.line_to(Point::new(p.0, p.1));
         } else {
-            let cubic = fit_single_cubic(&sections[si].smoothed, &sections[si].raw, None, None);
+            let (cubic, section_diagnostics) =
+                fit_validated_cubic_section(&sections[si].smoothed, &sections[si].raw, 0);
+            diagnostics.merge(section_diagnostics);
             for el in cubic.elements().iter().skip(1) {
                 path.push(*el);
             }
@@ -474,7 +512,7 @@ pub fn polygon_to_bezpath(poly: &Polygon, params: &CurveParams) -> BezPath {
     // collinear lines into single lines.
     snap_and_merge_lines(&mut path);
 
-    path
+    (path, diagnostics)
 }
 
 // ── Split point computation ──────────────────────────────
@@ -1053,6 +1091,354 @@ fn fit_single_cubic(
     path.move_to(p0);
     path.curve_to(cp1, cp2, p3);
     path
+}
+
+/// Fit a section, then validate the final cubic geometry.
+///
+/// This catches failures that earlier split-point selection cannot see:
+/// the fitted cubic itself may introduce a missing x/y extrema or bow far
+/// away from the sampled source outline.
+fn fit_validated_cubic_section(
+    points: &[(f64, f64)],
+    raw_points: &[(f64, f64)],
+    depth: usize,
+) -> (BezPath, TraceDiagnostics) {
+    let path = fit_single_cubic(points, raw_points, None, None);
+    let Some((p0, p1, p2, p3)) = single_cubic_from_path(&path) else {
+        return (path, TraceDiagnostics::default());
+    };
+
+    let chord = distance_points(p0, p3);
+    if chord < 1e-6 {
+        return (path, TraceDiagnostics::default());
+    }
+
+    if cubic_should_be_line(p0, p1, p2, p3, raw_points, chord) {
+        let mut line_path = BezPath::new();
+        line_path.move_to(p0);
+        line_path.line_to(p3);
+        return (line_path, TraceDiagnostics::default());
+    }
+
+    if depth < MAX_VALIDATION_SPLIT_DEPTH
+        && raw_points.len() >= 5
+        && points.len() == raw_points.len()
+    {
+        let (max_deviation, split_index) = symmetric_cubic_deviation(p0, p1, p2, p3, raw_points);
+        let threshold = DIVERGENCE_ABS_TOLERANCE.max(chord * DIVERGENCE_REL_TOLERANCE);
+        if std::env::var("IMG2BEZ_DEBUG_VALIDATE").is_ok() {
+            eprintln!(
+                "  validate    depth={} chord={:.1} max_dev={:.1} threshold={:.1} split_idx={} points={}",
+                depth,
+                chord,
+                max_deviation,
+                threshold,
+                split_index,
+                raw_points.len(),
+            );
+        }
+        if chord >= DIVERGENCE_MIN_SPLIT_CHORD
+            && max_deviation > threshold
+            && split_index > 1
+            && split_index + 2 < raw_points.len()
+        {
+            let (left_path, left_diagnostics) = fit_validated_split_child(
+                &points[..=split_index],
+                &raw_points[..=split_index],
+                depth + 1,
+            );
+            let (right_path, right_diagnostics) = fit_validated_split_child(
+                &points[split_index..],
+                &raw_points[split_index..],
+                depth + 1,
+            );
+
+            let mut diagnostics = TraceDiagnostics {
+                high_deviation_splits: 1,
+                ..TraceDiagnostics::default()
+            };
+            diagnostics.merge(left_diagnostics);
+            diagnostics.merge(right_diagnostics);
+            return (concat_open_paths(&left_path, &right_path), diagnostics);
+        }
+    }
+
+    let (path, extrema_count) = split_cubic_at_meaningful_extrema(p0, p1, p2, p3, chord);
+    let diagnostics = TraceDiagnostics {
+        missed_extrema_fixed: extrema_count,
+        ..TraceDiagnostics::default()
+    };
+    (path, diagnostics)
+}
+
+fn fit_validated_split_child(
+    points: &[(f64, f64)],
+    raw_points: &[(f64, f64)],
+    depth: usize,
+) -> (BezPath, TraceDiagnostics) {
+    if section_should_be_line(points) {
+        let first = points[0];
+        let last = points[points.len() - 1];
+        let mut path = BezPath::new();
+        path.move_to(Point::new(first.0, first.1));
+        path.line_to(Point::new(last.0, last.1));
+        return (path, TraceDiagnostics::default());
+    }
+    fit_validated_cubic_section(points, raw_points, depth)
+}
+
+fn section_should_be_line(points: &[(f64, f64)]) -> bool {
+    if points.len() <= 2 {
+        return true;
+    }
+    let p0 = points[0];
+    let pn = points[points.len() - 1];
+    let chord = ((pn.0 - p0.0).powi(2) + (pn.1 - p0.1).powi(2)).sqrt();
+    let tolerance = if chord < SHORT_SECTION_THRESHOLD {
+        (chord * SHORT_SECTION_TOLERANCE).max(2.0)
+    } else {
+        (chord * 0.04).max(2.0)
+    };
+    collinear_deviation(points) <= tolerance
+}
+
+fn cubic_should_be_line(
+    p0: Point,
+    p1: Point,
+    p2: Point,
+    p3: Point,
+    raw_points: &[(f64, f64)],
+    chord: f64,
+) -> bool {
+    if raw_points.len() <= 2 {
+        return true;
+    }
+    let control_tolerance = (chord * 0.015).max(2.0);
+    let raw_tolerance = (chord * 0.025).max(3.0);
+    point_line_dist(p1, p0, p3) <= control_tolerance
+        && point_line_dist(p2, p0, p3) <= control_tolerance
+        && collinear_deviation(raw_points) <= raw_tolerance
+}
+
+fn single_cubic_from_path(path: &BezPath) -> Option<(Point, Point, Point, Point)> {
+    let elements = path.elements();
+    match elements {
+        [PathEl::MoveTo(p0), PathEl::CurveTo(p1, p2, p3)] => Some((*p0, *p1, *p2, *p3)),
+        _ => None,
+    }
+}
+
+fn concat_open_paths(left: &BezPath, right: &BezPath) -> BezPath {
+    let mut path = BezPath::new();
+    for el in left.elements() {
+        path.push(*el);
+    }
+    for el in right.elements().iter().skip(1) {
+        path.push(*el);
+    }
+    path
+}
+
+fn split_cubic_at_meaningful_extrema(
+    p0: Point,
+    p1: Point,
+    p2: Point,
+    p3: Point,
+    chord: f64,
+) -> (BezPath, usize) {
+    let mut roots = cubic_extrema_roots(p0.x, p1.x, p2.x, p3.x)
+        .into_iter()
+        .filter(|&t| meaningful_extrema(p0.x, p3.x, cubic_point(p0, p1, p2, p3, t).x, chord))
+        .collect::<Vec<_>>();
+    roots.extend(
+        cubic_extrema_roots(p0.y, p1.y, p2.y, p3.y)
+            .into_iter()
+            .filter(|&t| meaningful_extrema(p0.y, p3.y, cubic_point(p0, p1, p2, p3, t).y, chord)),
+    );
+    roots.sort_by(f64::total_cmp);
+    roots.dedup_by(|a, b| (*a - *b).abs() < 0.02);
+
+    if roots.is_empty() {
+        let mut path = BezPath::new();
+        path.move_to(p0);
+        path.curve_to(p1, p2, p3);
+        return (path, 0);
+    }
+
+    let mut segments = Vec::with_capacity(roots.len() + 1);
+    let mut current = (p0, p1, p2, p3);
+    let mut previous_t = 0.0;
+    for root in roots {
+        let local_t = ((root - previous_t) / (1.0 - previous_t)).clamp(0.0, 1.0);
+        let (left, right) = split_cubic_segment(current, local_t);
+        segments.push(left);
+        current = right;
+        previous_t = root;
+    }
+    segments.push(current);
+
+    let path = path_from_cubic_segments(&segments);
+    (path, segments.len() - 1)
+}
+
+fn cubic_extrema_roots(p0: f64, p1: f64, p2: f64, p3: f64) -> Vec<f64> {
+    let a = -p0 + 3.0 * p1 - 3.0 * p2 + p3;
+    let b = 2.0 * (p0 - 2.0 * p1 + p2);
+    let c = p1 - p0;
+    quadratic_roots(a, b, c)
+        .into_iter()
+        .filter(|&t| (EXTREMA_MIN_T..=EXTREMA_MAX_T).contains(&t))
+        .collect()
+}
+
+fn quadratic_roots(a: f64, b: f64, c: f64) -> Vec<f64> {
+    if a.abs() < 1e-12 {
+        if b.abs() < 1e-12 {
+            return Vec::new();
+        }
+        return vec![-c / b];
+    }
+    let disc = b * b - 4.0 * a * c;
+    if disc < 0.0 {
+        return Vec::new();
+    }
+    if disc.abs() < 1e-12 {
+        return vec![-b / (2.0 * a)];
+    }
+    let sqrt_disc = disc.sqrt();
+    vec![(-b - sqrt_disc) / (2.0 * a), (-b + sqrt_disc) / (2.0 * a)]
+}
+
+fn meaningful_extrema(start: f64, end: f64, value: f64, chord: f64) -> bool {
+    let prominence = if value < start.min(end) {
+        start.min(end) - value
+    } else if value > start.max(end) {
+        value - start.max(end)
+    } else {
+        0.0
+    };
+    prominence >= EXTREMA_PROMINENCE_ABS.max(chord * EXTREMA_PROMINENCE_REL)
+}
+
+fn split_cubic_segment(
+    segment: (Point, Point, Point, Point),
+    t: f64,
+) -> ((Point, Point, Point, Point), (Point, Point, Point, Point)) {
+    let (p0, p1, p2, p3) = segment;
+    let p01 = lerp_point(p0, p1, t);
+    let p12 = lerp_point(p1, p2, t);
+    let p23 = lerp_point(p2, p3, t);
+    let p012 = lerp_point(p01, p12, t);
+    let p123 = lerp_point(p12, p23, t);
+    let p0123 = lerp_point(p012, p123, t);
+    ((p0, p01, p012, p0123), (p0123, p123, p23, p3))
+}
+
+fn path_from_cubic_segments(segments: &[(Point, Point, Point, Point)]) -> BezPath {
+    let mut path = BezPath::new();
+    if let Some((p0, _, _, _)) = segments.first() {
+        path.move_to(*p0);
+    }
+    for &(_, p1, p2, p3) in segments {
+        path.curve_to(p1, p2, p3);
+    }
+    path
+}
+
+fn symmetric_cubic_deviation(
+    p0: Point,
+    p1: Point,
+    p2: Point,
+    p3: Point,
+    polyline: &[(f64, f64)],
+) -> (f64, usize) {
+    let n = polyline.len();
+    if n <= 2 {
+        return (0.0, 1);
+    }
+
+    let samples = cubic_samples(p0, p1, p2, p3);
+    let mut max_raw_to_curve = 0.0_f64;
+    let mut raw_split_index = 1usize;
+    for (idx, &(px, py)) in polyline[1..n - 1].iter().enumerate() {
+        let p = Point::new(px, py);
+        let d = samples
+            .iter()
+            .map(|&sample| distance_points(p, sample))
+            .fold(f64::MAX, f64::min);
+        if d > max_raw_to_curve {
+            max_raw_to_curve = d;
+            raw_split_index = idx + 1;
+        }
+    }
+
+    let mut max_curve_to_raw = 0.0_f64;
+    let mut curve_split_index = raw_split_index;
+    for &sample in &samples[1..samples.len() - 1] {
+        let (d, segment_index) = distance_to_polyline(sample, polyline);
+        if d > max_curve_to_raw {
+            max_curve_to_raw = d;
+            curve_split_index = (segment_index + 1).clamp(1, n - 2);
+        }
+    }
+
+    if max_curve_to_raw > max_raw_to_curve {
+        (max_curve_to_raw, curve_split_index)
+    } else {
+        (max_raw_to_curve, raw_split_index)
+    }
+}
+
+fn cubic_samples(p0: Point, p1: Point, p2: Point, p3: Point) -> Vec<Point> {
+    (0..=CURVE_DEVIATION_SAMPLES)
+        .map(|i| {
+            let t = i as f64 / CURVE_DEVIATION_SAMPLES as f64;
+            cubic_point(p0, p1, p2, p3, t)
+        })
+        .collect()
+}
+
+fn cubic_point(p0: Point, p1: Point, p2: Point, p3: Point, t: f64) -> Point {
+    let mt = 1.0 - t;
+    Point::new(
+        mt * mt * mt * p0.x + 3.0 * mt * mt * t * p1.x + 3.0 * mt * t * t * p2.x + t * t * t * p3.x,
+        mt * mt * mt * p0.y + 3.0 * mt * mt * t * p1.y + 3.0 * mt * t * t * p2.y + t * t * t * p3.y,
+    )
+}
+
+fn distance_to_polyline(p: Point, polyline: &[(f64, f64)]) -> (f64, usize) {
+    let mut best_distance = f64::MAX;
+    let mut best_segment = 0usize;
+    for (idx, segment) in polyline.windows(2).enumerate() {
+        let a = Point::new(segment[0].0, segment[0].1);
+        let b = Point::new(segment[1].0, segment[1].1);
+        let distance = distance_point_to_segment(p, a, b);
+        if distance < best_distance {
+            best_distance = distance;
+            best_segment = idx;
+        }
+    }
+    (best_distance, best_segment)
+}
+
+fn distance_point_to_segment(p: Point, a: Point, b: Point) -> f64 {
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    let len_sq = dx * dx + dy * dy;
+    if len_sq < 1e-12 {
+        return distance_points(p, a);
+    }
+    let t = (((p.x - a.x) * dx + (p.y - a.y) * dy) / len_sq).clamp(0.0, 1.0);
+    let q = Point::new(a.x + dx * t, a.y + dy * t);
+    distance_points(p, q)
+}
+
+fn lerp_point(a: Point, b: Point, t: f64) -> Point {
+    Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+}
+
+fn distance_points(a: Point, b: Point) -> f64 {
+    ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
 }
 
 /// Search a grid of (sa, sb) handle-length factors for the

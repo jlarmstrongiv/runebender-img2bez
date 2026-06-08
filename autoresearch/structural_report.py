@@ -12,12 +12,16 @@ import argparse
 import math
 import os
 import plistlib
+import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 
 
 DEFAULT_GLYPHS = ["ampersand", "a", "e", "s", "R", "O", "S", "n"]
+DIAGNOSTICS_RE = re.compile(
+    r"Validate\s+extrema_fixed=(?P<extrema>\d+)\s+divergence_splits=(?P<splits>\d+)"
+)
 
 
 @dataclass
@@ -63,6 +67,7 @@ def main() -> int:
 
     rows = []
     for name in glyphs:
+        diagnostics = read_trace_diagnostics(out_dir, name)
         ref_path = resolve_glif(Path(args.reference_ufo), name)
         traced_path = resolve_glif(Path(args.traced_ufo), name)
         if not ref_path or not traced_path:
@@ -70,6 +75,7 @@ def main() -> int:
                 "glyph": name,
                 "status": "missing",
                 "score": 0.0,
+                **diagnostics,
                 "note": "missing reference or traced glif",
             })
             continue
@@ -78,6 +84,7 @@ def main() -> int:
         traced = load_glif(traced_path, name)
         aligned_traced = align_to_reference(traced, reference)
         row = compare_glyphs(name, reference, aligned_traced, args.match_tolerance)
+        row.update(diagnostics)
         rows.append(row)
         write_overlay_svg(out_dir / f"structure_{safe_name(name)}.svg", reference, aligned_traced)
 
@@ -124,6 +131,29 @@ def resolve_glif(ufo: Path, glyph_name: str) -> Path | None:
             path = ufo / glyphs_dir / filename
             return path if path.exists() else None
     return None
+
+
+def read_trace_diagnostics(out_dir: Path, glyph_name: str) -> dict[str, int]:
+    path = out_dir / f"{glyph_log_name(glyph_name)}.log"
+    diagnostics = {
+        "missed_extrema_fixed": 0,
+        "high_deviation_splits": 0,
+    }
+    if not path.exists():
+        return diagnostics
+    text = path.read_text(encoding="utf-8", errors="replace")
+    match = DIAGNOSTICS_RE.search(text)
+    if not match:
+        return diagnostics
+    diagnostics["missed_extrema_fixed"] = int(match.group("extrema"))
+    diagnostics["high_deviation_splits"] = int(match.group("splits"))
+    return diagnostics
+
+
+def glyph_log_name(name: str) -> str:
+    if len(name) == 1:
+        return f"uni{ord(name):04X}"
+    return safe_name(name)
 
 
 def load_glif(path: Path, name: str) -> Glyph:
@@ -368,6 +398,8 @@ def write_tsv(path: Path, rows: list[dict[str, object]]) -> None:
         "ref_oncurves_matched",
         "traced_unmatched",
         "mean_ref_distance",
+        "missed_extrema_fixed",
+        "high_deviation_splits",
         "note",
     ]
     with open(path, "w", encoding="utf-8") as f:
@@ -388,7 +420,8 @@ def write_summary(path: Path, rows: list[dict[str, object]]) -> None:
             f.write(
                 f"{row['glyph']}: score={float(row['score']):.3f} "
                 f"oncurves={row['oncurves']} segments={row['segments']} "
-                f"hv={float(row['hv']):.3f} matched={row['ref_oncurves_matched']}\n"
+                f"hv={float(row['hv']):.3f} matched={row['ref_oncurves_matched']} "
+                f"diag={row.get('missed_extrema_fixed', 0)}/{row.get('high_deviation_splits', 0)}\n"
             )
 
 
@@ -400,7 +433,8 @@ def print_summary(rows: list[dict[str, object]]) -> None:
         print(
             f"  {row['glyph']:<10} score={float(row['score']):.3f} "
             f"oncurves={row['oncurves']:<7} segments={row['segments']:<12} "
-            f"hv={float(row['hv']):.3f} matched={row['ref_oncurves_matched']}"
+            f"hv={float(row['hv']):.3f} matched={row['ref_oncurves_matched']} "
+            f"diag={row.get('missed_extrema_fixed', 0)}/{row.get('high_deviation_splits', 0)}"
         )
 
 

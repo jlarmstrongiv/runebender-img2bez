@@ -229,6 +229,7 @@ mod tests {
             contour_types: vec![],
             advance_width: 120.0,
             reposition_shift: (0.0, 0.0),
+            diagnostics: crate::TraceDiagnostics::default(),
         };
         let config = TracingConfig {
             codepoints: vec!['A'],

@@ -84,6 +84,25 @@ pub struct TraceResult {
     /// Translation (dx, dy) applied by the reposition step.
     /// Needed to map font coordinates back to source image coordinates.
     pub reposition_shift: (f64, f64),
+    /// Geometry validation counters collected while fitting curves.
+    pub diagnostics: TraceDiagnostics,
+}
+
+/// Geometry validation counters collected during tracing.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct TraceDiagnostics {
+    /// Number of curve extrema promoted to on-curve points after fitting.
+    pub missed_extrema_fixed: usize,
+    /// Number of fitted sections split because the cubic diverged too far
+    /// from the source polygon.
+    pub high_deviation_splits: usize,
+}
+
+impl TraceDiagnostics {
+    pub(crate) fn merge(&mut self, other: TraceDiagnostics) {
+        self.missed_extrema_fixed += other.missed_extrema_fixed;
+        self.high_deviation_splits += other.high_deviation_splits;
+    }
 }
 
 /// Full pipeline: image path → font-ready bezier contours.
@@ -140,7 +159,7 @@ fn trace_thresholded(
     }
 
     // ── Vectorize ─────────────────────────────────────────
-    let curves = vectorize::trace(&gray, config);
+    let (curves, diagnostics) = vectorize::trace_with_diagnostics(&gray, config);
     if curves.is_empty() {
         return Err(TraceError::NoContours);
     }
@@ -226,6 +245,10 @@ fn trace_thresholded(
     let n_counter = contour_types.len() - n_outer;
     let (on, off) = count_points(&paths);
     if config.verbose {
+        eprintln!(
+            "  Validate    extrema_fixed={} divergence_splits={}",
+            diagnostics.missed_extrema_fixed, diagnostics.high_deviation_splits
+        );
         let elapsed = t_start
             .map(|start| start.elapsed().as_millis())
             .unwrap_or(0);
@@ -249,6 +272,7 @@ fn trace_thresholded(
         contour_types,
         advance_width,
         reposition_shift,
+        diagnostics,
     })
 }
 
