@@ -16,7 +16,7 @@ use super::polygon::Polygon;
 /// Smoothed-alpha threshold for detecting straight-to-curve transitions.
 /// Below this value the polygon region is considered straight (a stem or
 /// crossbar); above it the region is curved.
-const CURVATURE_TRANSITION_THRESHOLD: f64 = 0.37;
+const CURVATURE_TRANSITION_THRESHOLD: f64 = 0.50;
 
 /// Minimum chord length (in polygon-coordinate units) between adjacent
 /// split points. Sections shorter than this are candidates for removal

@@ -14,13 +14,13 @@ path = "src/main.rs"
 required-features = ["cli"]
 
 [dependencies]
-image = "0.25"
-imageproc = "0.25"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
+imageproc = { version = "0.25", default-features = false }
 kurbo = "0.13"
-rayon = "1.10"
+rayon = { version = "1.10", optional = true }
 thiserror = "2"
-tiny-skia = "0.11"
-png = "0.17"
+tiny-skia = { version = "0.11", optional = true }
+png = { version = "0.17", optional = true }
 
 # Optional: output backends
 norad = { version = "0.18", features = ["kurbo"], optional = true }
@@ -29,6 +29,8 @@ norad = { version = "0.18", features = ["kurbo"], optional = true }
 clap = { version = "4", features = ["derive"], optional = true }
 
 [features]
-default = ["ufo", "cli"]
+default = ["ufo", "cli", "parallel", "render"]
 ufo = ["dep:norad"]
-cli = ["dep:clap", "ufo"]
+cli = ["dep:clap", "ufo", "render"]
+parallel = ["dep:rayon"]
+render = ["dep:tiny-skia", "dep:png"]

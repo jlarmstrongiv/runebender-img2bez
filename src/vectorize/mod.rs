@@ -12,6 +12,7 @@ pub mod smooth_fit;
 
 use image::GrayImage;
 use kurbo::{Affine, BezPath, Vec2};
+#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
 use crate::config::TracingConfig;
@@ -81,20 +82,33 @@ pub fn trace(gray: &GrayImage, config: &TracingConfig) -> Vec<BezPath> {
     let transform =
         Affine::scale(scale) * Affine::translate(Vec2::new(0.0, config.y_offset / scale));
 
+    #[cfg(feature = "parallel")]
     let paths: Vec<BezPath> = polygons
         .par_iter()
-        .map(|poly| {
-            let mut path = if params.smooth_only {
-                smooth_fit::polygon_to_smooth_bezpath(poly, params.accuracy)
-            } else {
-                curve::polygon_to_bezpath(poly, &params)
-            };
-            path.apply_affine(transform);
-            path
-        })
+        .map(|poly| trace_polygon(poly, &params, transform))
+        .collect();
+
+    #[cfg(not(feature = "parallel"))]
+    let paths: Vec<BezPath> = polygons
+        .iter()
+        .map(|poly| trace_polygon(poly, &params, transform))
         .collect();
 
     paths
+}
+
+fn trace_polygon(
+    poly: &polygon::Polygon,
+    params: &curve::CurveParams,
+    transform: Affine,
+) -> BezPath {
+    let mut path = if params.smooth_only {
+        smooth_fit::polygon_to_smooth_bezpath(poly, params.accuracy)
+    } else {
+        curve::polygon_to_bezpath(poly, params)
+    };
+    path.apply_affine(transform);
+    path
 }
 
 /// Check if a pixel path is the image frame (bounding box covers >90% of image).

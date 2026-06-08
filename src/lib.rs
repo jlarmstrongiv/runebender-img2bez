@@ -36,6 +36,7 @@ mod bitmap;
 mod cleanup;
 mod config;
 mod geom;
+pub mod glif;
 mod metrics;
 pub mod refit;
 mod vectorize;
@@ -48,6 +49,7 @@ pub mod ufo;
 #[cfg(feature = "ufo")]
 pub mod eval;
 
+#[cfg(feature = "render")]
 pub mod render;
 
 // Re-export kurbo so downstream users get the same version
@@ -89,10 +91,44 @@ pub struct TraceResult {
 /// Pipeline: pixel-edge contour extraction on the dual grid,
 /// optimal polygon approximation via DP, and alpha-based curve generation.
 pub fn trace(image_path: &Path, config: &TracingConfig) -> Result<TraceResult, TraceError> {
-    let t_start = Instant::now();
+    let t_start = trace_timer_now();
 
     // ── Load & threshold ──────────────────────────────────
     let gray = bitmap::load_and_threshold(image_path, config)?;
+    trace_thresholded(gray, config, t_start)
+}
+
+/// Full pipeline: image bytes → font-ready bezier contours.
+///
+/// This is the host-application/WASM-friendly API for callers that already
+/// have image bytes in memory and should not touch the filesystem.
+pub fn trace_image_bytes(
+    image_bytes: &[u8],
+    config: &TracingConfig,
+) -> Result<TraceResult, TraceError> {
+    let t_start = trace_timer_now();
+    let gray = bitmap::load_bytes_and_threshold(image_bytes, config)?;
+    trace_thresholded(gray, config, t_start)
+}
+
+/// Trace image bytes and serialize the result as UFO GLIF XML.
+///
+/// This API is intentionally independent of the optional UFO writer feature,
+/// making it suitable for browser/WASM hosts.
+pub fn trace_image_bytes_to_glif(
+    image_bytes: &[u8],
+    glyph_name: &str,
+    config: &TracingConfig,
+) -> Result<String, TraceError> {
+    let result = trace_image_bytes(image_bytes, config)?;
+    glif::to_glif(glyph_name, &result, config)
+}
+
+fn trace_thresholded(
+    gray: image::GrayImage,
+    config: &TracingConfig,
+    t_start: Option<Instant>,
+) -> Result<TraceResult, TraceError> {
     let (w, h) = gray.dimensions();
     let scale = config.target_height / h as f64;
     let threshold_name = match config.threshold {
@@ -189,8 +225,10 @@ pub fn trace(image_path: &Path, config: &TracingConfig) -> Result<TraceResult, T
         .count();
     let n_counter = contour_types.len() - n_outer;
     let (on, off) = count_points(&paths);
-    let elapsed = t_start.elapsed().as_millis();
     if config.verbose {
+        let elapsed = t_start
+            .map(|start| start.elapsed().as_millis())
+            .unwrap_or(0);
         eprintln!(
             "  Result      {} contours ({} outer, {} counter)",
             contour_types.len(),
@@ -212,6 +250,17 @@ pub fn trace(image_path: &Path, config: &TracingConfig) -> Result<TraceResult, T
         advance_width,
         reposition_shift,
     })
+}
+
+fn trace_timer_now() -> Option<Instant> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        None
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        Some(Instant::now())
+    }
 }
 
 /// Count (curves, lines) segments in a set of BezPaths.

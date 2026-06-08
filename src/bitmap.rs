@@ -16,6 +16,25 @@ pub fn load_and_threshold(path: &Path, config: &TracingConfig) -> Result<GrayIma
         .map_err(|e| TraceError::ImageLoad(e.to_string()))?
         .into_luma8();
 
+    threshold_luma(img, config)
+}
+
+/// Decode an image from memory and convert it to a binary GrayImage.
+///
+/// This is the browser/WASM-friendly entry point used by host applications
+/// that already have the image bytes in memory.
+pub fn load_bytes_and_threshold(
+    bytes: &[u8],
+    config: &TracingConfig,
+) -> Result<GrayImage, TraceError> {
+    let img = image::load_from_memory(bytes)
+        .map_err(|e| TraceError::ImageLoad(e.to_string()))?
+        .into_luma8();
+
+    threshold_luma(img, config)
+}
+
+fn threshold_luma(img: GrayImage, config: &TracingConfig) -> Result<GrayImage, TraceError> {
     let threshold = match config.threshold {
         ThresholdMethod::Fixed(t) => t,
         ThresholdMethod::Otsu => {

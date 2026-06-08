@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Pass/fail gate for focused structural tracing experiments."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+from pathlib import Path
+
+
+DEFAULT_GLYPHS = ["ampersand", "a", "e", "s", "R", "O", "S", "n"]
+
+
+def main() -> int:
+    args = parse_args()
+    baseline = load_report(resolve_report(args.baseline))
+    candidate = load_report(resolve_report(args.candidate))
+    glyphs = resolve_glyphs(args)
+
+    missing = [glyph for glyph in glyphs if glyph not in baseline or glyph not in candidate]
+    if missing:
+        print("FAIL: missing glyph reports: " + ", ".join(missing))
+        return 1
+
+    deltas = {glyph: float(candidate[glyph]["score"]) - float(baseline[glyph]["score"]) for glyph in glyphs}
+    mean_delta = sum(deltas.values()) / len(deltas)
+    improved = [glyph for glyph, delta in deltas.items() if delta > 0]
+    worsened = [glyph for glyph, delta in deltas.items() if delta < 0]
+
+    failures = []
+    if mean_delta < args.min_mean_delta:
+        failures.append(f"mean delta {mean_delta:+.3f} < required {args.min_mean_delta:+.3f}")
+    if len(improved) < args.min_improved:
+        failures.append(f"improved glyphs {len(improved)} < required {args.min_improved}")
+    if len(worsened) > args.max_worsened:
+        failures.append(f"worsened glyphs {len(worsened)} > allowed {args.max_worsened}")
+    for requirement in args.require_improved:
+        glyph, min_delta = parse_delta_requirement(requirement)
+        actual = deltas.get(glyph)
+        if actual is None:
+            failures.append(f"required glyph {glyph!r} is not in report")
+        elif actual < min_delta:
+            failures.append(f"{glyph} delta {actual:+.3f} < required {min_delta:+.3f}")
+    for requirement in args.require_not_worse:
+        glyph, max_loss = parse_delta_requirement(requirement, default=0.0)
+        actual = deltas.get(glyph)
+        if actual is None:
+            failures.append(f"required glyph {glyph!r} is not in report")
+        elif actual < -max_loss:
+            failures.append(f"{glyph} delta {actual:+.3f} is worse than allowed {-max_loss:+.3f}")
+
+    status = "PASS" if not failures else "FAIL"
+    print(f"{status}: focused structural gate")
+    print(f"mean_score_delta: {mean_delta:+.3f}")
+    print(f"glyphs_improved: {len(improved)} ({' '.join(improved)})")
+    print(f"glyphs_worsened: {len(worsened)} ({' '.join(worsened)})")
+    for glyph in glyphs:
+        print(f"  {glyph:10s} {deltas[glyph]:+.3f}")
+    for failure in failures:
+        print("fail: " + failure)
+    return 1 if failures else 0
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--baseline",
+        default="baseline",
+        help="Baseline run label, run directory, or structural_report.tsv",
+    )
+    parser.add_argument("candidate", help="Candidate run label, run directory, or structural_report.tsv")
+    parser.add_argument("--glyph-file", default="autoresearch/focused_glyphs.txt")
+    parser.add_argument("--min-mean-delta", type=float, default=0.02)
+    parser.add_argument("--min-improved", type=int, default=4)
+    parser.add_argument("--max-worsened", type=int, default=2)
+    parser.add_argument(
+        "--require-improved",
+        action="append",
+        default=[],
+        metavar="GLYPH[:MIN_DELTA]",
+        help="Require a glyph to improve by at least MIN_DELTA (default 0.001)",
+    )
+    parser.add_argument(
+        "--require-not-worse",
+        action="append",
+        default=[],
+        metavar="GLYPH[:MAX_LOSS]",
+        help="Require a glyph to avoid regression larger than MAX_LOSS (default 0.0)",
+    )
+    return parser.parse_args()
+
+
+def resolve_report(value: str) -> Path:
+    path = Path(value)
+    candidates = [
+        path / "structural_report.tsv",
+        path,
+        Path("autoresearch") / "runs" / value / "structural_report.tsv",
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    raise SystemExit(f"ERROR: structural report not found for {value}")
+
+
+def load_report(path: Path) -> dict[str, dict[str, str]]:
+    with open(path, "r", encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f, delimiter="\t"))
+    return {row["glyph"]: row for row in rows if row.get("status") == "ok"}
+
+
+def resolve_glyphs(args: argparse.Namespace) -> list[str]:
+    path = Path(args.glyph_file)
+    if not path.is_file():
+        return DEFAULT_GLYPHS
+    glyphs = []
+    with open(path, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#"):
+                glyphs.append(line)
+    return glyphs or DEFAULT_GLYPHS
+
+
+def parse_delta_requirement(value: str, *, default: float = 0.001) -> tuple[str, float]:
+    if ":" not in value:
+        return value, default
+    glyph, min_delta = value.split(":", 1)
+    return glyph, float(min_delta)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
