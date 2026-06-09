@@ -80,8 +80,9 @@ def main() -> int:
     text = args.text
     print(f"stress_text: {text}")
     print(f"reference_ufo: {reference_ufo}")
+    input_glyphs = resolve_input_glyph_names(reference_ufo, text)
 
-    rendered = render_source_images(reference_ufo, text, work_dir, args.render_height)
+    rendered = render_source_images(reference_ufo, input_glyphs, work_dir, args.render_height)
     if args.source_image:
         source_png = Path(args.source_image)
         if not source_png.is_file():
@@ -90,15 +91,14 @@ def main() -> int:
     else:
         source_png = compose_source_image(
             rendered,
-            work_dir / f"{text}-{args.profile}.png",
+            work_dir / f"{text_file_key(text)}-{args.profile}.png",
             args.padding,
             args.profile,
         )
     output_ufo = prepare_output_ufo(reference_ufo, work_dir / "output.ufo")
-    glyph_name = f"stress_{text}"
+    glyph_name = stress_glyph_name(text)
     reference_glif = write_composite_reference_glif(
         reference_ufo,
-        text,
         rendered,
         work_dir / f"{glyph_name}_reference.glif",
     )
@@ -143,17 +143,26 @@ def main() -> int:
         return 1
 
     traced = load_glif_stats(resolve_glif(output_ufo, glyph_name))
-    reference = combine_reference_stats(reference_ufo, text)
+    reference = combine_reference_stats(reference_ufo, input_glyphs)
     diagnostics = read_trace_diagnostics(trace_log)
     reference_metrics = read_reference_metrics(trace_log)
     total_ratio = safe_ratio(traced.oncurves, reference.oncurves)
     contour_ratio = safe_ratio(traced.max_contour_oncurves, reference.max_contour_oncurves)
-    glyph_slices = slice_stats_by_glyph(text, rendered, reference_ufo, traced)
+    glyph_slices = slice_stats_by_glyph(rendered, reference_ufo, traced)
     structural_artifacts = write_composite_structure_report(
         reference_composite_ufo,
         output_ufo,
         glyph_name,
         work_dir,
+    )
+    specimen_image = write_specimen_image(
+        reference_composite_ufo,
+        output_ufo,
+        glyph_name,
+        source_png,
+        structural_artifacts["report"] if structural_artifacts else None,
+        work_dir,
+        text,
     )
 
     print(f"source_png: {source_png}")
@@ -163,6 +172,8 @@ def main() -> int:
         print(f"structure_overlay: {structural_artifacts['overlay']}")
         print(f"structure_report: {structural_artifacts['report']}")
         print(f"structure_summary: {structural_artifacts['summary']}")
+    if specimen_image:
+        print(f"specimen_image: {specimen_image}")
     print(f"reference_oncurves: {reference.oncurves}")
     print(f"traced_oncurves: {traced.oncurves}")
     print(f"oncurve_ratio: {total_ratio:.3f}")
@@ -425,28 +436,107 @@ def read_reference_metrics(trace_log: Path) -> dict[str, float | None]:
     return {"raster_iou": raster_iou, "eval_score": eval_score}
 
 
+def resolve_input_glyph_names(reference_ufo: Path, text: str) -> list[dict[str, str]]:
+    if not text:
+        raise ValueError("--text must not be empty")
+    available = available_glyph_names(reference_ufo)
+    unicode_map = glyph_names_by_unicode(reference_ufo)
+    resolved = []
+    for char in text:
+        glyph_name = resolve_character_glyph_name(char, available, unicode_map)
+        resolved.append({"char": char, "glyph_name": glyph_name})
+    return resolved
+
+
+def resolve_character_glyph_name(
+    char: str,
+    available: set[str],
+    unicode_map: dict[int, str],
+) -> str:
+    codepoint = ord(char)
+    candidates = [
+        char,
+        f"uni{codepoint:04X}" if codepoint <= 0xFFFF else f"u{codepoint:05X}",
+        f"uni{codepoint:04x}" if codepoint <= 0xFFFF else f"u{codepoint:05x}",
+    ]
+    for candidate in candidates:
+        if candidate in available:
+            return candidate
+    if codepoint in unicode_map:
+        return unicode_map[codepoint]
+    raise FileNotFoundError(
+        f"no glyph found for character {char!r} (U+{codepoint:04X}); "
+        f"tried {', '.join(candidates)} and UFO unicode mappings"
+    )
+
+
+def available_glyph_names(reference_ufo: Path) -> set[str]:
+    names = set()
+    for glyphs_dir_name in ("glyphs", "glyphs.public.default"):
+        contents_path = reference_ufo / glyphs_dir_name / "contents.plist"
+        if not contents_path.exists():
+            continue
+        with contents_path.open("rb") as f:
+            names.update(plistlib.load(f).keys())
+    return names
+
+
+def glyph_names_by_unicode(reference_ufo: Path) -> dict[int, str]:
+    by_unicode = {}
+    for glyphs_dir_name in ("glyphs", "glyphs.public.default"):
+        glyphs_dir = reference_ufo / glyphs_dir_name
+        contents_path = glyphs_dir / "contents.plist"
+        if not contents_path.exists():
+            continue
+        with contents_path.open("rb") as f:
+            contents = plistlib.load(f)
+        for glyph_name, filename in contents.items():
+            glif_path = glyphs_dir / filename
+            if not glif_path.exists():
+                continue
+            try:
+                root = ET.parse(glif_path).getroot()
+            except ET.ParseError:
+                continue
+            for unicode_el in root.findall("unicode"):
+                hex_value = unicode_el.attrib.get("hex")
+                if not hex_value:
+                    continue
+                try:
+                    by_unicode.setdefault(int(hex_value, 16), glyph_name)
+                except ValueError:
+                    continue
+    return by_unicode
+
+
 def render_source_images(
     reference_ufo: Path,
-    text: str,
+    input_glyphs: list[dict[str, str]],
     work_dir: Path,
     render_height: int,
 ) -> list[dict[str, object]]:
     rendered = []
-    for index, char in enumerate(text):
-        glyph_png = work_dir / f"{index}_{glyph_file_key(char)}.png"
-        metrics = render_glyph(str(reference_ufo), char, str(glyph_png), render_height)
+    for index, item in enumerate(input_glyphs):
+        char = item["char"]
+        glyph_name = item["glyph_name"]
+        glyph_png = work_dir / f"{index}_{glyph_file_key(glyph_name)}.png"
+        metrics = render_glyph(str(reference_ufo), glyph_name, str(glyph_png), render_height)
         metrics["path"] = glyph_png
+        metrics["char"] = char
+        metrics["glyph_name"] = glyph_name
         rendered.append(metrics)
     return rendered
 
 
 def write_composite_reference_glif(
     reference_ufo: Path,
-    text: str,
     rendered: list[dict[str, object]],
     output_glif: Path,
 ) -> Path:
-    glyph_el = ET.Element("glyph", {"name": f"stress_{text}", "format": "2"})
+    glyph_el = ET.Element(
+        "glyph",
+        {"name": output_glif.stem.removesuffix("_reference"), "format": "2"},
+    )
     ET.SubElement(
         glyph_el,
         "advance",
@@ -455,8 +545,8 @@ def write_composite_reference_glif(
     outline_el = ET.SubElement(glyph_el, "outline")
 
     x_offset = 0.0
-    for char, metrics in zip(text, rendered, strict=True):
-        source_root = ET.parse(resolve_glif(reference_ufo, char)).getroot()
+    for metrics in rendered:
+        source_root = ET.parse(resolve_glif(reference_ufo, str(metrics["glyph_name"]))).getroot()
         source_outline = source_root.find("outline")
         if source_outline is not None:
             for contour_el in source_outline.findall("contour"):
@@ -588,26 +678,69 @@ def write_composite_structure_report(
     }
 
 
-def combine_reference_stats(reference_ufo: Path, text: str) -> GlyphStats:
+def write_specimen_image(
+    reference_ufo: Path,
+    traced_ufo: Path,
+    glyph_name: str,
+    source_png: Path,
+    metrics_path: Path | None,
+    work_dir: Path,
+    text: str,
+) -> Path | None:
+    output = work_dir / f"specimen_{glyph_file_key(glyph_name)}.png"
+    cmd = [
+        sys.executable,
+        str(SCRIPT_DIR / "render_specimen.py"),
+        "--reference-ufo",
+        str(reference_ufo),
+        "--traced-ufo",
+        str(traced_ufo),
+        "--glyph",
+        glyph_name,
+        "--source-image",
+        str(source_png),
+        "--output",
+        str(output),
+        "--input-text",
+        text,
+    ]
+    if metrics_path is not None:
+        cmd.extend(["--metrics", str(metrics_path)])
+    result = subprocess.run(
+        cmd,
+        cwd=REPO_DIR,
+        text=True,
+        capture_output=True,
+    )
+    log_path = work_dir / f"{glyph_name}_specimen.log"
+    log_path.write_text(result.stdout + result.stderr, encoding="utf-8")
+    if result.returncode != 0:
+        print(f"WARN: specimen render failed; see {log_path}", file=sys.stderr)
+        return None
+    return output
+
+
+def combine_reference_stats(reference_ufo: Path, input_glyphs: list[dict[str, str]]) -> GlyphStats:
     contours = []
-    for char in text:
-        contours.extend(load_glif_stats(resolve_glif(reference_ufo, char)).contours)
+    for item in input_glyphs:
+        contours.extend(load_glif_stats(resolve_glif(reference_ufo, item["glyph_name"])).contours)
     return GlyphStats(contours)
 
 
 def slice_stats_by_glyph(
-    text: str,
     rendered: list[dict[str, object]],
     reference_ufo: Path,
     traced: GlyphStats,
 ) -> list[dict[str, object]]:
     rows = []
     x_offset = 0.0
-    for char, metrics in zip(text, rendered, strict=True):
+    for metrics in rendered:
+        char = str(metrics["char"])
+        glyph_name = str(metrics["glyph_name"])
         advance = float(metrics["advance_width"])
         x_min = x_offset
         x_max = x_offset + advance
-        reference = load_glif_stats(resolve_glif(reference_ufo, char))
+        reference = load_glif_stats(resolve_glif(reference_ufo, glyph_name))
         assigned = [
             contour
             for contour in traced.contours
@@ -704,6 +837,17 @@ def glyph_file_key(glyph_name: str) -> str:
     if len(glyph_name) == 1:
         return f"uni{ord(glyph_name):04X}"
     return glyph_name
+
+
+def stress_glyph_name(text: str) -> str:
+    key = text_file_key(text)
+    return f"stress_{key}"
+
+
+def text_file_key(text: str) -> str:
+    if re.fullmatch(r"[A-Za-z0-9_.-]+", text):
+        return text
+    return "_".join(f"u{ord(char):04X}" for char in text)
 
 
 if __name__ == "__main__":

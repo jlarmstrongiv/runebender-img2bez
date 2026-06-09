@@ -14,16 +14,28 @@ cargo install --git https://github.com/eliheuer/img2bez
 
 ### Autoresearch visualizations (optional)
 
-The autoresearch loop generates per-glyph bezier structure comparison images.
-This requires [designbot](https://github.com/eliheuer/designbot):
+The autoresearch loop uses a repo-local Python venv and the
+[`eliheuer/drawbot-skia`](https://github.com/eliheuer/drawbot-skia) fork to
+render glyphs and specimen images. The venv is created at
+`./.venv-autoresearch`:
 
 ```bash
-cargo install --git https://github.com/eliheuer/designbot designbot-cli
+./autoresearch/setup.sh
 ```
 
-Once installed, `autoresearch/run_experiment.sh` will automatically render
-`viz_uni<XXXX>.png` files for the weakest glyphs after each experiment run.
-If `designbot` is not on your `PATH` the viz step is silently skipped.
+The trace stress gate writes a 2048x2048 specimen image with two rows
+(`input/reference` and `output/trace`) and three columns (`outline structure`,
+`rendered preview`, and `red overlay`):
+
+```bash
+./render-specimen.sh
+./render-specimen.sh --text aRE
+./render-specimen.sh --chars "ش"
+./render-specimen.sh --text "&" -- --accuracy 4 --alphamax 0.8
+```
+
+Edit `autoresearch/render_specimen.py` to tune the DrawBot layout, grid,
+colors, typography, and technical footer.
 
 Or to use as a library, add to your `Cargo.toml`:
 
@@ -239,9 +251,12 @@ GLYPHS_FILTER="O S G" ./autoresearch/run_experiment.sh
 | `autoresearch/requirements.txt` | Python dependencies for rendering and reports |
 | `autoresearch/run_experiment.sh` | Experiment harness: render → trace → evaluate → report |
 | `autoresearch/render_glyph.py` | Render a `.glif` to PNG via drawbot-skia |
+| `autoresearch/render_specimen.py` | Render 2048x2048 DrawBot specimen/debug sheets |
+| `autoresearch/run_trace_stress_gate.sh` | Composite glyph stress gate and specimen generator |
 | `autoresearch/setup.sh` | One-time setup check |
 | `autoresearch/results.tsv` | Experiment log (gitignored, maintained by the agent) |
 | `autoresearch/reference.ufo` | Symlink to reference UFO (gitignored) |
+| `render-specimen.sh` | Root-level wrapper for rendering and opening specimen sheets |
 
 ## License
 

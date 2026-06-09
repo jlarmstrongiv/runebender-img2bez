@@ -57,6 +57,26 @@ The SVG overlays draw the reference outline in green and traced outline in red.
 On-curve points are marked in the same colors. This makes it easier to inspect
 whether the tracer found the same editable structure as the reference UFO.
 
+## Shareable Specimen Images
+
+The composite stress gate also renders a 2048x2048 DrawBot specimen image for
+visual review. It uses the repo-local venv and the
+`eliheuer/drawbot-skia` fork from `autoresearch/requirements.txt`.
+
+```sh
+./render-specimen.sh
+./render-specimen.sh --text aRE
+./render-specimen.sh --chars "ش"
+```
+
+The specimen has two rows:
+
+- input/reference: outline structure, rendered preview, red overlay
+- output/trace: outline structure, rendered preview, red overlay
+
+Edit `autoresearch/render_specimen.py` to refine the Swiss grid, typography,
+colors, labels, and technical footer, then rerun the command above.
+
 ## Current Structural Goal
 
 Improve `mean_structural_score` and the weakest glyphs without letting raster
