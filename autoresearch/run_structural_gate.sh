@@ -18,4 +18,5 @@ python3 "$SCRIPT_DIR/check_structural_gate.py" "$RUN_LABEL" \
     --require-not-worse ampersand:0.002 \
     --require-not-worse s:0.002 \
     --require-not-worse n \
-    --require-not-worse O
+    --require-not-worse O \
+    --max-oncurve-ratio n:1.20

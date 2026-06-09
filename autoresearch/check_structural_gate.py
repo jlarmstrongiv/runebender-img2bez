@@ -48,6 +48,17 @@ def main() -> int:
             failures.append(f"required glyph {glyph!r} is not in report")
         elif actual < -max_loss:
             failures.append(f"{glyph} delta {actual:+.3f} is worse than allowed {-max_loss:+.3f}")
+    for requirement in args.max_oncurve_ratio:
+        glyph, max_ratio = parse_delta_requirement(requirement)
+        row = candidate.get(glyph)
+        if row is None:
+            failures.append(f"on-curve ratio glyph {glyph!r} is not in report")
+            continue
+        ratio = parse_count_ratio(row.get("oncurves", ""))
+        if ratio is None:
+            failures.append(f"{glyph} has unparsable oncurve count {row.get('oncurves')!r}")
+        elif ratio > max_ratio:
+            failures.append(f"{glyph} oncurve ratio {ratio:.3f} > allowed {max_ratio:.3f}")
 
     status = "PASS" if not failures else "FAIL"
     print(f"{status}: focused structural gate")
@@ -86,6 +97,13 @@ def parse_args() -> argparse.Namespace:
         default=[],
         metavar="GLYPH[:MAX_LOSS]",
         help="Require a glyph to avoid regression larger than MAX_LOSS (default 0.0)",
+    )
+    parser.add_argument(
+        "--max-oncurve-ratio",
+        action="append",
+        default=[],
+        metavar="GLYPH:RATIO",
+        help="Fail if traced/reference on-curve count exceeds RATIO for a glyph.",
     )
     return parser.parse_args()
 
@@ -127,6 +145,20 @@ def parse_delta_requirement(value: str, *, default: float = 0.001) -> tuple[str,
         return value, default
     glyph, min_delta = value.split(":", 1)
     return glyph, float(min_delta)
+
+
+def parse_count_ratio(value: str) -> float | None:
+    if "/" not in value:
+        return None
+    traced, reference = value.split("/", 1)
+    try:
+        traced_count = int(traced)
+        reference_count = int(reference)
+    except ValueError:
+        return None
+    if reference_count <= 0:
+        return 1.0 if traced_count == 0 else None
+    return traced_count / reference_count
 
 
 if __name__ == "__main__":
