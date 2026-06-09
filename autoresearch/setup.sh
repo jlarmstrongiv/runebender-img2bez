@@ -8,9 +8,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-# Activate Python venv
-# shellcheck disable=SC1090
-source ~/Py/venvs/basic-fonts/bin/activate
+# Create/activate the repo-local autoresearch venv.
+# shellcheck disable=SC1091
+source "$SCRIPT_DIR/ensure_venv.sh"
 
 echo "=== img2bez autoresearch setup ==="
 echo ""
@@ -20,6 +20,7 @@ echo ""
 echo "Checking Python dependencies..."
 python3 -c "import ufoLib2" 2>/dev/null && echo "  ufoLib2       OK" || echo "  ufoLib2       MISSING — pip install ufoLib2"
 python3 -c "import drawbot_skia" 2>/dev/null && echo "  drawbot-skia  OK" || echo "  drawbot-skia  MISSING — pip install drawbot-skia"
+python3 -c "import PIL" 2>/dev/null && echo "  Pillow        OK" || echo "  Pillow        MISSING — pip install Pillow"
 echo ""
 
 # ── Reference UFO ─────────────────────────────────────────────────────────────

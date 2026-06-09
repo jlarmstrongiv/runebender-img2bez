@@ -10,6 +10,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+# Create/activate the repo-local Python venv for drawbot-skia + ufoLib2.
+# shellcheck disable=SC1091
+source "$SCRIPT_DIR/ensure_venv.sh"
 REFERENCE_UFO="${REFERENCE_UFO:-$SCRIPT_DIR/reference.ufo}"
 GLYPH="${1:?Usage: inspect_glyph.sh <glyph-name> [label] [img2bez flags...]}"
 LABEL="${2:-$GLYPH-default}"
@@ -24,11 +27,6 @@ mkdir -p "$OUT_DIR"
 
 cd "$REPO_DIR"
 cargo build --release
-
-if [ -f ~/Py/venvs/basic-fonts/bin/activate ]; then
-    # shellcheck disable=SC1090
-    source ~/Py/venvs/basic-fonts/bin/activate
-fi
 
 if ! render_out=$(python3 "$SCRIPT_DIR/render_glyph.py" \
     "$REFERENCE_UFO" "$GLYPH" "$PNG_PATH" \

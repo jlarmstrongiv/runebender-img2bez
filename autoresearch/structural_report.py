@@ -23,8 +23,12 @@ DIAGNOSTICS_RE = re.compile(
     r"Validate\s+extrema_fixed=(?P<extrema>\d+)\s+divergence_splits=(?P<splits>\d+)"
     r"(?:\s+tangent_overrides=(?P<strong>\d+)/(?P<clean>\d+)/(?P<visible>\d+))?"
     r"(?:\s+tangent_rejects=(?P<rejects>\d+))?"
+    r"(?:\s+oversegment_removed=(?P<oversegment>\d+))?"
     r"(?:\s+final_divergences=(?P<final>\d+))?"
+    r"(?:\s+final_repairs=(?P<repair>\d+))?"
 )
+RASTER_IOU_RE = re.compile(r"Raster IoU\s+(?P<iou>\d+(?:\.\d+)?)%")
+EVAL_SCORE_RE = re.compile(r"Overall\s+(?P<score>\d+(?:\.\d+)?)")
 
 
 @dataclass
@@ -139,17 +143,25 @@ def resolve_glif(ufo: Path, glyph_name: str) -> Path | None:
 def read_trace_diagnostics(out_dir: Path, glyph_name: str) -> dict[str, int]:
     path = out_dir / f"{glyph_log_name(glyph_name)}.log"
     diagnostics = {
+        "raster_iou": 0.0,
+        "eval_score": 0.0,
         "missed_extrema_fixed": 0,
         "high_deviation_splits": 0,
         "strong_tangent_overrides": 0,
         "clean_tangent_overrides": 0,
         "visible_tangent_overrides": 0,
         "rejected_tangent_near_misses": 0,
+        "oversegmented_splits_removed": 0,
         "final_outline_divergences": 0,
+        "final_outline_repairs": 0,
     }
     if not path.exists():
         return diagnostics
     text = path.read_text(encoding="utf-8", errors="replace")
+    if iou_match := RASTER_IOU_RE.search(text):
+        diagnostics["raster_iou"] = float(iou_match.group("iou"))
+    if eval_match := EVAL_SCORE_RE.search(text):
+        diagnostics["eval_score"] = float(eval_match.group("score"))
     match = DIAGNOSTICS_RE.search(text)
     if not match:
         return diagnostics
@@ -159,7 +171,9 @@ def read_trace_diagnostics(out_dir: Path, glyph_name: str) -> dict[str, int]:
     diagnostics["clean_tangent_overrides"] = int(match.group("clean") or 0)
     diagnostics["visible_tangent_overrides"] = int(match.group("visible") or 0)
     diagnostics["rejected_tangent_near_misses"] = int(match.group("rejects") or 0)
+    diagnostics["oversegmented_splits_removed"] = int(match.group("oversegment") or 0)
     diagnostics["final_outline_divergences"] = int(match.group("final") or 0)
+    diagnostics["final_outline_repairs"] = int(match.group("repair") or 0)
     return diagnostics
 
 
@@ -403,6 +417,8 @@ def write_tsv(path: Path, rows: list[dict[str, object]]) -> None:
         "glyph",
         "status",
         "score",
+        "raster_iou",
+        "eval_score",
         "contours",
         "oncurves",
         "segments",
@@ -417,7 +433,9 @@ def write_tsv(path: Path, rows: list[dict[str, object]]) -> None:
         "clean_tangent_overrides",
         "visible_tangent_overrides",
         "rejected_tangent_near_misses",
+        "oversegmented_splits_removed",
         "final_outline_divergences",
+        "final_outline_repairs",
         "note",
     ]
     with open(path, "w", encoding="utf-8") as f:
@@ -437,12 +455,15 @@ def write_summary(path: Path, rows: list[dict[str, object]]) -> None:
         for row in sorted(ok, key=lambda r: float(r["score"])):
             f.write(
                 f"{row['glyph']}: score={float(row['score']):.3f} "
+                f"iou={float(row.get('raster_iou', 0.0)):.1f}% "
                 f"oncurves={row['oncurves']} segments={row['segments']} "
                 f"hv={float(row['hv']):.3f} matched={row['ref_oncurves_matched']} "
                 f"diag={row.get('missed_extrema_fixed', 0)}/{row.get('high_deviation_splits', 0)} "
                 f"tangent={row.get('strong_tangent_overrides', 0)}/{row.get('clean_tangent_overrides', 0)}/{row.get('visible_tangent_overrides', 0)} "
                 f"rejects={row.get('rejected_tangent_near_misses', 0)} "
-                f"final={row.get('final_outline_divergences', 0)}\n"
+                f"overseg={row.get('oversegmented_splits_removed', 0)} "
+                f"final={row.get('final_outline_divergences', 0)} "
+                f"repairs={row.get('final_outline_repairs', 0)}\n"
             )
 
 
@@ -453,12 +474,15 @@ def print_summary(rows: list[dict[str, object]]) -> None:
     for row in sorted(ok, key=lambda r: float(r["score"])):
         print(
             f"  {row['glyph']:<10} score={float(row['score']):.3f} "
+            f"iou={float(row.get('raster_iou', 0.0)):.1f}% "
             f"oncurves={row['oncurves']:<7} segments={row['segments']:<12} "
             f"hv={float(row['hv']):.3f} matched={row['ref_oncurves_matched']} "
             f"diag={row.get('missed_extrema_fixed', 0)}/{row.get('high_deviation_splits', 0)} "
             f"tangent={row.get('strong_tangent_overrides', 0)}/{row.get('clean_tangent_overrides', 0)}/{row.get('visible_tangent_overrides', 0)} "
             f"rejects={row.get('rejected_tangent_near_misses', 0)} "
-            f"final={row.get('final_outline_divergences', 0)}"
+            f"overseg={row.get('oversegmented_splits_removed', 0)} "
+            f"final={row.get('final_outline_divergences', 0)} "
+            f"repairs={row.get('final_outline_repairs', 0)}"
         )
 
 

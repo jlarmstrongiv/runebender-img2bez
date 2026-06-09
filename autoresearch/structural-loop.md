@@ -22,8 +22,13 @@ the `n` arch structure.
 
 ```sh
 cd /Users/eli/GH/repos/img2bez
+./autoresearch/setup.sh
 ./autoresearch/run_structural_loop.sh
 ```
+
+The loop uses the repo-local `./.venv-autoresearch` environment created by
+`autoresearch/ensure_venv.sh`; it does not depend on user-specific `~/Py`
+paths.
 
 You can pass normal `img2bez` flags through:
 

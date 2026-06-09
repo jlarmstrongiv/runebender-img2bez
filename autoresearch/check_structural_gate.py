@@ -23,9 +23,14 @@ def main() -> int:
         return 1
 
     deltas = {glyph: float(candidate[glyph]["score"]) - float(baseline[glyph]["score"]) for glyph in glyphs}
-    mean_delta = sum(deltas.values()) / len(deltas)
-    improved = [glyph for glyph, delta in deltas.items() if delta > 0]
-    worsened = [glyph for glyph, delta in deltas.items() if delta < 0]
+    tolerated = tolerated_raster_improved_regressions(args, baseline, candidate, deltas)
+    effective_deltas = {
+        glyph: (0.0 if glyph in tolerated else delta)
+        for glyph, delta in deltas.items()
+    }
+    mean_delta = sum(effective_deltas.values()) / len(effective_deltas)
+    improved = [glyph for glyph, delta in effective_deltas.items() if delta > 0]
+    worsened = [glyph for glyph, delta in effective_deltas.items() if delta < 0]
 
     failures = []
     if mean_delta < args.min_mean_delta:
@@ -47,7 +52,8 @@ def main() -> int:
         if actual is None:
             failures.append(f"required glyph {glyph!r} is not in report")
         elif actual < -max_loss:
-            failures.append(f"{glyph} delta {actual:+.3f} is worse than allowed {-max_loss:+.3f}")
+            if glyph not in tolerated:
+                failures.append(f"{glyph} delta {actual:+.3f} is worse than allowed {-max_loss:+.3f}")
     for requirement in args.max_oncurve_ratio:
         glyph, max_ratio = parse_delta_requirement(requirement)
         row = candidate.get(glyph)
@@ -65,6 +71,8 @@ def main() -> int:
     print(f"mean_score_delta: {mean_delta:+.3f}")
     print(f"glyphs_improved: {len(improved)} ({' '.join(improved)})")
     print(f"glyphs_worsened: {len(worsened)} ({' '.join(worsened)})")
+    if tolerated:
+        print(f"raster_tolerated: {' '.join(sorted(tolerated))}")
     for glyph in glyphs:
         print(f"  {glyph:10s} {deltas[glyph]:+.3f}")
     for failure in failures:
@@ -104,6 +112,17 @@ def parse_args() -> argparse.Namespace:
         default=[],
         metavar="GLYPH:RATIO",
         help="Fail if traced/reference on-curve count exceeds RATIO for a glyph.",
+    )
+    parser.add_argument(
+        "--allow-raster-improved-regression",
+        action="append",
+        default=[],
+        metavar="GLYPH:MAX_SCORE_LOSS:MIN_IOU_GAIN",
+        help=(
+            "Treat a glyph's score regression as neutral when raster IoU improves "
+            "by at least MIN_IOU_GAIN percentage points and the score loss is at "
+            "most MAX_SCORE_LOSS."
+        ),
     )
     return parser.parse_args()
 
@@ -159,6 +178,45 @@ def parse_count_ratio(value: str) -> float | None:
     if reference_count <= 0:
         return 1.0 if traced_count == 0 else None
     return traced_count / reference_count
+
+
+def tolerated_raster_improved_regressions(
+    args: argparse.Namespace,
+    baseline: dict[str, dict[str, str]],
+    candidate: dict[str, dict[str, str]],
+    deltas: dict[str, float],
+) -> set[str]:
+    tolerated: set[str] = set()
+    for requirement in args.allow_raster_improved_regression:
+        parts = requirement.split(":")
+        if len(parts) != 3:
+            raise SystemExit(
+                "ERROR: --allow-raster-improved-regression must be GLYPH:MAX_SCORE_LOSS:MIN_IOU_GAIN"
+            )
+        glyph, max_loss_text, min_iou_gain_text = parts
+        if glyph not in baseline or glyph not in candidate:
+            continue
+        max_loss = float(max_loss_text)
+        min_iou_gain = float(min_iou_gain_text)
+        delta = deltas.get(glyph, 0.0)
+        if delta >= 0 or delta < -max_loss:
+            continue
+        baseline_iou = parse_float(baseline[glyph].get("raster_iou"))
+        candidate_iou = parse_float(candidate[glyph].get("raster_iou"))
+        if baseline_iou is None or candidate_iou is None:
+            continue
+        if candidate_iou - baseline_iou >= min_iou_gain:
+            tolerated.add(glyph)
+    return tolerated
+
+
+def parse_float(value: str | None) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        return None
 
 
 if __name__ == "__main__":

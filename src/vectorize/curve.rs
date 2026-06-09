@@ -66,6 +66,15 @@ const PASS15_MIN_CURVE_POINTS: usize = 4;
 /// chamfer-to-stem transitions.
 const PASS15_SHORT_SUBSECTION: usize = 7;
 
+/// Pass 1.5 thresholds for dense low-resolution contours after staircase
+/// suppression. These contours need stem/crossbar extraction at shorter spans
+/// than clean glyphs, otherwise an entire stem+arch section is fit as one
+/// cubic and gains extra validation/extrema points.
+const DENSE_PASS15_MIN_SECTION_CHORD: f64 = 120.0;
+const DENSE_PASS15_MIN_STRAIGHT_CHORD: f64 = 80.0;
+const DENSE_PASS15_STRAIGHT_TOLERANCE: f64 = 4.0;
+const DENSE_PASS15_SHORT_SUBSECTION: usize = 5;
+
 /// Number of follow-up extrema passes after the first split list is built.
 /// A long base segment can hide an obvious local x/y extrema because one of
 /// its far-away endpoints is more extreme. Once the first extrema split lands,
@@ -82,6 +91,20 @@ const FALSE_CORNER_MAX_FLANK: f64 = 60.0;
 /// suppressed by false-corner filtering. Set below 1.0 to protect high-alpha
 /// corners that mark real geometric features (e.g. inflection points).
 const FALSE_CORNER_GENUINE_ALPHA: f64 = 0.95;
+
+/// Activate the dense staircase filter only for contours that still look like
+/// low-resolution raster stairs after normal false-corner suppression. Clean
+/// glyph traces should stay on the ordinary path.
+const DENSE_STAIRCASE_MIN_VERTICES: usize = 180;
+const DENSE_STAIRCASE_MIN_CORNER_RATIO: f64 = 0.55;
+const DENSE_STAIRCASE_MIN_SPLITS: usize = 28;
+const DENSE_STAIRCASE_MAX_FLANK: f64 = 120.0;
+const DENSE_STAIRCASE_MAX_MERGED_CHORD: f64 = 220.0;
+/// Permit tiny right-angle stair steps on dense low-resolution contours to
+/// merge into the surrounding smooth run. True stem/corner features usually
+/// have at least one long flank and are rejected by the flank limits above.
+const DENSE_STAIRCASE_MIN_SOFT_TURN_DOT: f64 = -0.05;
+const DENSE_STAIRCASE_GENUINE_ALPHA: f64 = 0.985;
 
 /// Maximum ratio between the two handle lengths of a fitted cubic.
 /// Prevents lopsided curves where one handle dominates.
@@ -106,9 +129,23 @@ const DIVERGENCE_MIN_SPLIT_CHORD: f64 = 180.0;
 /// diagnostic is intentionally conservative: it only flags large visual
 /// misses, not ordinary fitting error.
 const FINAL_DIVERGENCE_ABS_TOLERANCE: f64 = 18.0;
-const FINAL_DIVERGENCE_REL_TOLERANCE: f64 = 0.035;
+const FINAL_DIVERGENCE_REL_TOLERANCE: f64 = 0.025;
 const FINAL_PATH_LINE_SAMPLE_STEP: f64 = 6.0;
 const FINAL_PATH_CURVE_SAMPLES: usize = 64;
+const FINAL_REPAIR_SMOOTH_ITERATIONS: usize = 1;
+const FINAL_REPAIR_ONCURVE_SCORE_WEIGHT: f64 = 0.30;
+const FINAL_REPAIR_GOOD_ENOUGH_REL_TOLERANCE: f64 = 0.30;
+const SOURCE_BACKED_LINE_MIN_CHORD: f64 = 24.0;
+const SOURCE_BACKED_LINE_ABS_TOLERANCE: f64 = 2.5;
+const SOURCE_BACKED_LINE_REL_TOLERANCE: f64 = 0.045;
+const NEAR_LINEAR_CURVE_MIN_CHORD: f64 = 24.0;
+const NEAR_LINEAR_CURVE_ABS_TOLERANCE: f64 = 5.0;
+const NEAR_LINEAR_CURVE_REL_TOLERANCE: f64 = 0.040;
+const CURVEIFY_LINE_CHAIN_MIN_SEGMENTS: usize = 3;
+const CURVEIFY_LINE_CHAIN_MIN_CHORD: f64 = 70.0;
+const CURVEIFY_LINE_CHAIN_MIN_DEVIATION: f64 = 6.0;
+const CURVEIFY_LINE_CHAIN_MAX_RECTILINEAR_RATIO: f64 = 0.70;
+const CURVEIFY_LINE_CHAIN_MIN_TURN_DOT: f64 = 0.20;
 
 /// Minimum prominence for promoting a fitted cubic's interior x/y extrema to
 /// an on-curve point. The relative threshold scales with section chord.
@@ -150,10 +187,20 @@ const DIAGONAL_TANGENT_CLEAN_MIN_CHORD: f64 = 150.0;
 /// corner-to-curve joins where the snapped tangent makes the curve visibly
 /// leave the source outline, but keeps the broad structural preference for
 /// H/V handles when both candidates fit similarly.
-const DIAGONAL_TANGENT_VISIBLE_SNAPPED_ERR: f64 = 6.0;
+const DIAGONAL_TANGENT_VISIBLE_SNAPPED_ERR: f64 = 5.0;
 const DIAGONAL_TANGENT_VISIBLE_GAIN: f64 = 2.0;
-const DIAGONAL_TANGENT_VISIBLE_MAX_ERR: f64 = 5.0;
-const DIAGONAL_TANGENT_VISIBLE_MIN_CHORD: f64 = 220.0;
+const DIAGONAL_TANGENT_VISIBLE_MAX_ERR: f64 = 4.0;
+const DIAGONAL_TANGENT_VISIBLE_MIN_CHORD: f64 = 120.0;
+
+/// Local escape hatch for short smooth sections where the raw outline fit
+/// clearly rejects the H/V snap even without adjacent line/corner context.
+/// This is intentionally tighter than the visible-join rule so ordinary
+/// type-design H/V handles still win when the diagonal fit is merely close.
+const DIAGONAL_TANGENT_LOCAL_SNAPPED_ERR: f64 = 5.0;
+const DIAGONAL_TANGENT_LOCAL_GAIN: f64 = 4.0;
+const DIAGONAL_TANGENT_LOCAL_MAX_ERR: f64 = 2.0;
+const DIAGONAL_TANGENT_LOCAL_MIN_CHORD: f64 = 50.0;
+const DIAGONAL_TANGENT_LOCAL_MAX_CHORD: f64 = 120.0;
 
 /// Diagnostic-only threshold for cases where the raster fit prefers a
 /// diagonal handle, but the current tangent policy still keeps H/V.
@@ -460,16 +507,40 @@ pub fn polygon_to_bezpath_with_diagnostics(
         );
     }
 
+    let mut diagnostics = TraceDiagnostics::default();
+
     // Pass 0: remove false-corner clusters (staircase artifacts from low alphamax).
     // Moderate corners with very short sections on both sides are suppressed.
     let mut split_points = filter_false_corners(&split_points, v, &alphas, params.alphamax);
+    let (dense_filtered, removed) = filter_dense_staircase_corners(
+        &split_points,
+        v,
+        &alphas,
+        params.alphamax,
+        corners.len(),
+        m,
+    );
+    split_points = dense_filtered;
+    diagnostics.oversegmented_splits_removed += removed;
+    let dense_staircase_active = removed > 0;
+    if std::env::var("IMG2BEZ_DEBUG_SPLITS").is_ok() && removed > 0 {
+        eprintln!(
+            "  Dense staircase filter removed {} split(s); {} remain",
+            removed,
+            split_points.len()
+        );
+        for &si in &split_points {
+            eprintln!(
+                "    kept[{}] = ({:.1}, {:.1}) alpha={:.3}",
+                si, v[si].0, v[si].1, alphas[si]
+            );
+        }
+        eprintln!("===");
+    }
 
     if split_points.is_empty() {
         let smoothed = laplacian_smooth(v, params.smooth_iterations, true);
-        return (
-            fit_smooth_closed(&smoothed, params.accuracy),
-            TraceDiagnostics::default(),
-        );
+        return (fit_smooth_closed(&smoothed, params.accuracy), diagnostics);
     }
 
     // Two-pass fitting: first classify all sections, then fit curves
@@ -532,12 +603,17 @@ pub fn polygon_to_bezpath_with_diagnostics(
     }
 
     // Pass 1.5: split long curve sections that contain a straight run.
-    split_long_curve_sections(&mut sections, &mut split_points, m, debug_splits);
+    split_long_curve_sections(
+        &mut sections,
+        &mut split_points,
+        m,
+        debug_splits,
+        dense_staircase_active,
+    );
     num_splits = split_points.len();
 
     // Pass 2: emit path elements.
     let mut path = BezPath::new();
-    let mut diagnostics = TraceDiagnostics::default();
     let first = v[split_points[0]];
     path.move_to(Point::new(first.0, first.1));
 
@@ -552,7 +628,7 @@ pub fn polygon_to_bezpath_with_diagnostics(
             let end_tangent =
                 extrema_axis_tangent(v, &split_points, (si + 1) % num_splits, &corner_set);
             let visible_oversnap_allowed =
-                corner_set.contains(&split_points[si]) || corner_set.contains(&end_idx);
+                visible_oversnap_allowed_for_section(&sections, &split_points, si, &corner_set);
             let (cubic, section_diagnostics) = fit_validated_cubic_section_with_tangent_candidates(
                 &sections[si].smoothed,
                 &sections[si].raw,
@@ -572,10 +648,20 @@ pub fn polygon_to_bezpath_with_diagnostics(
 
     path.push(PathEl::ClosePath);
 
+    if std::env::var("IMG2BEZ_DEBUG_SPLITS").is_ok() {
+        let (curves, lines) = count_path_segments(&path);
+        let bbox = polygon_bbox(v);
+        eprintln!(
+            "  Emit        bbox=({:.1},{:.1},{:.1},{:.1}) {} sections -> {} curves + {} lines",
+            bbox.0, bbox.1, bbox.2, bbox.3, num_splits, curves, lines
+        );
+    }
+
     // Snap nearly-H/V lines to exact H/V, and merge consecutive
     // collinear lines into single lines.
     snap_and_merge_lines(&mut path);
-    validate_final_outline_divergence(&path, v, &mut diagnostics);
+    validate_or_repair_final_outline_divergence(&mut path, v, &mut diagnostics);
+    straighten_source_backed_curve_segments(&mut path, v);
 
     (path, diagnostics)
 }
@@ -640,6 +726,111 @@ fn filter_false_corners(
         }
     }
     pts
+}
+
+/// Remove remaining soft staircase splits on obviously low-resolution contours.
+///
+/// This is deliberately narrower than `filter_false_corners`: it only activates
+/// when the raw polygon is dominated by corner candidates and the first filter
+/// still left an over-dense split list. It then drops moderate-alpha split
+/// points where the neighboring split chords form a soft continuation, not a
+/// real right angle. Hard corners remain protected by alpha.
+fn filter_dense_staircase_corners(
+    split_points: &[usize],
+    v: &[(f64, f64)],
+    alphas: &[f64],
+    alphamax: f64,
+    raw_corner_count: usize,
+    total_vertices: usize,
+) -> (Vec<usize>, usize) {
+    if total_vertices < DENSE_STAIRCASE_MIN_VERTICES
+        || split_points.len() < DENSE_STAIRCASE_MIN_SPLITS
+        || raw_corner_count as f64 / (total_vertices as f64) < DENSE_STAIRCASE_MIN_CORNER_RATIO
+    {
+        return (split_points.to_vec(), 0);
+    }
+
+    let mut pts = split_points.to_vec();
+    let mut removed_count = 0;
+    loop {
+        if pts.len() < 3 {
+            break;
+        }
+
+        let mut removed = false;
+        let mut i = 0;
+        while i < pts.len() {
+            let sp = pts[i];
+            let alpha = alphas.get(sp).copied().unwrap_or(0.0);
+            if alpha < alphamax || alpha >= DENSE_STAIRCASE_GENUINE_ALPHA {
+                i += 1;
+                continue;
+            }
+
+            let n = pts.len();
+            let prev = pts[(i + n - 1) % n];
+            let next = pts[(i + 1) % n];
+            let chord_before = tuple_distance(v[prev], v[sp]);
+            let chord_after = tuple_distance(v[sp], v[next]);
+            let merged_chord = tuple_distance(v[prev], v[next]);
+            if chord_before > DENSE_STAIRCASE_MAX_FLANK
+                || chord_after > DENSE_STAIRCASE_MAX_FLANK
+                || merged_chord > DENSE_STAIRCASE_MAX_MERGED_CHORD
+                || !is_soft_turn(v[prev], v[sp], v[next])
+            {
+                i += 1;
+                continue;
+            }
+
+            pts.remove(i);
+            removed = true;
+            removed_count += 1;
+        }
+
+        if !removed {
+            break;
+        }
+    }
+
+    (pts, removed_count)
+}
+
+fn is_soft_turn(prev: (f64, f64), current: (f64, f64), next: (f64, f64)) -> bool {
+    let ux = current.0 - prev.0;
+    let uy = current.1 - prev.1;
+    let vx = next.0 - current.0;
+    let vy = next.1 - current.1;
+    let u_len = (ux * ux + uy * uy).sqrt();
+    let v_len = (vx * vx + vy * vy).sqrt();
+    if u_len < 1e-9 || v_len < 1e-9 {
+        return false;
+    }
+    let dot = (ux * vx + uy * vy) / (u_len * v_len);
+    dot >= DENSE_STAIRCASE_MIN_SOFT_TURN_DOT
+}
+
+#[inline]
+fn tuple_distance(a: (f64, f64), b: (f64, f64)) -> f64 {
+    ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt()
+}
+
+fn visible_oversnap_allowed_for_section(
+    sections: &[SectionInfo],
+    split_points: &[usize],
+    si: usize,
+    corner_set: &HashSet<usize>,
+) -> bool {
+    if sections.is_empty() || split_points.is_empty() {
+        return false;
+    }
+
+    let len = sections.len();
+    let start_idx = split_points[si];
+    let end_idx = split_points[(si + 1) % split_points.len()];
+    corner_set.contains(&start_idx)
+        || corner_set.contains(&end_idx)
+        || sections[(si + len - 1) % len].is_line
+        || sections[(si + 1) % len].is_line
 }
 
 fn section_is_curved_for_extrema(
@@ -916,9 +1107,30 @@ fn split_long_curve_sections(
     split_points: &mut Vec<usize>,
     m: usize,
     debug: bool,
+    aggressive: bool,
 ) {
     let mut new_sections: Vec<SectionInfo> = Vec::new();
     let mut new_split_points: Vec<usize> = Vec::new();
+    let min_section_chord = if aggressive {
+        DENSE_PASS15_MIN_SECTION_CHORD
+    } else {
+        PASS15_MIN_SECTION_CHORD
+    };
+    let min_straight_chord = if aggressive {
+        DENSE_PASS15_MIN_STRAIGHT_CHORD
+    } else {
+        PASS15_MIN_STRAIGHT_CHORD
+    };
+    let straight_tolerance = if aggressive {
+        DENSE_PASS15_STRAIGHT_TOLERANCE
+    } else {
+        PASS15_STRAIGHT_TOLERANCE
+    };
+    let short_subsection = if aggressive {
+        DENSE_PASS15_SHORT_SUBSECTION
+    } else {
+        PASS15_SHORT_SUBSECTION
+    };
 
     for si in 0..sections.len() {
         if sections[si].is_line {
@@ -933,7 +1145,7 @@ fn split_long_curve_sections(
         let pn = sm[n - 1];
         let chord = ((pn.0 - p0.0).powi(2) + (pn.1 - p0.1).powi(2)).sqrt();
 
-        if chord < PASS15_MIN_SECTION_CHORD || n < PASS15_MIN_CURVE_POINTS + 4 {
+        if chord < min_section_chord || n < PASS15_MIN_CURVE_POINTS + 4 {
             new_split_points.push(split_points[si]);
             new_sections.push(sections[si].take(false));
             continue;
@@ -946,7 +1158,7 @@ fn split_long_curve_sections(
 
         for i in 0..n.saturating_sub(2) {
             let mut end = i + 2;
-            while end < n && collinear_deviation(&sm[i..=end]) <= PASS15_STRAIGHT_TOLERANCE {
+            while end < n && collinear_deviation(&sm[i..=end]) <= straight_tolerance {
                 end += 1;
             }
             let actual_end = end - 1;
@@ -962,7 +1174,7 @@ fn split_long_curve_sections(
             }
         }
 
-        if best_chord < PASS15_MIN_STRAIGHT_CHORD {
+        if best_chord < min_straight_chord {
             new_split_points.push(split_points[si]);
             new_sections.push(sections[si].take(false));
             continue;
@@ -985,7 +1197,7 @@ fn split_long_curve_sections(
         let adj_chord = ((sm[adj_end].0 - sm[adj_start].0).powi(2)
             + (sm[adj_end].1 - sm[adj_start].1).powi(2))
         .sqrt();
-        if adj_chord < PASS15_MIN_STRAIGHT_CHORD {
+        if adj_chord < min_straight_chord {
             new_split_points.push(split_points[si]);
             new_sections.push(sections[si].take(false));
             continue;
@@ -1053,8 +1265,8 @@ fn split_long_curve_sections(
             // If the first or last portion is very short, emit it as a LINE
             // instead of a CURVE. This avoids awkward short curves at
             // chamfer-to-stem transitions.
-            let first_is_short = adj_start < PASS15_SHORT_SUBSECTION;
-            let last_is_short = n - adj_end <= PASS15_SHORT_SUBSECTION;
+            let first_is_short = adj_start < short_subsection;
+            let last_is_short = n - adj_end <= short_subsection;
             let first_ok = first_is_short || adj_start + 1 >= PASS15_MIN_CURVE_POINTS;
             let last_ok = last_is_short || n - adj_end >= PASS15_MIN_CURVE_POINTS;
             if first_ok && last_ok {
@@ -1234,6 +1446,25 @@ fn fit_single_cubic(
                 chord,
                 visible_oversnap_allowed,
             ) {
+                if std::env::var("IMG2BEZ_DEBUG_FIT_CANDIDATES").is_ok() {
+                    eprintln!(
+                        "      accept diagonal {:?} p0=({:.1},{:.1}) p3=({:.1},{:.1}) chord={:.1} snapped_err={:.2} candidate_err={:.2} gain={:.2} visible_allowed={} u0=({:.3},{:.3}) u1=({:.3},{:.3})",
+                        reason,
+                        p0.x,
+                        p0.y,
+                        p3.x,
+                        p3.y,
+                        chord,
+                        snapped.err,
+                        candidate.err,
+                        snapped.err - candidate.err,
+                        visible_oversnap_allowed,
+                        candidate.u0.x,
+                        candidate.u0.y,
+                        candidate.u1.x,
+                        candidate.u1.y,
+                    );
+                }
                 best = candidate;
                 selected_reason = Some(reason);
             } else if diagonal_candidate_near_miss(snapped.err, candidate.err) {
@@ -1295,7 +1526,7 @@ fn fit_single_cubic(
                 if std::env::var("IMG2BEZ_DEBUG_FIT_CANDIDATES").is_ok() {
                     if let Some(candidate) = best_rejected_tangent {
                         eprintln!(
-                            "      final near-miss rejected p0=({:.1},{:.1}) p3=({:.1},{:.1}) chord={:.1} snapped_err={:.2} candidate_err={:.2} gain={:.2} u0=({:.3},{:.3}) u1=({:.3},{:.3})",
+                            "      final near-miss rejected p0=({:.1},{:.1}) p3=({:.1},{:.1}) chord={:.1} snapped_err={:.2} candidate_err={:.2} gain={:.2} visible_allowed={} u0=({:.3},{:.3}) u1=({:.3},{:.3})",
                             p0.x,
                             p0.y,
                             p3.x,
@@ -1304,6 +1535,7 @@ fn fit_single_cubic(
                             snapped.err,
                             candidate.err,
                             snapped.err - candidate.err,
+                            visible_oversnap_allowed,
                             candidate.u0.x,
                             candidate.u0.y,
                             candidate.u1.x,
@@ -1468,6 +1700,16 @@ fn diagonal_candidate_reason(
         && candidate_err <= DIAGONAL_TANGENT_VISIBLE_MAX_ERR;
     if visible_oversnap_gain {
         return Some(DiagonalCandidateReason::Visible);
+    }
+
+    let local_oversnap_gain = !visible_oversnap_allowed
+        && chord >= DIAGONAL_TANGENT_LOCAL_MIN_CHORD
+        && chord <= DIAGONAL_TANGENT_LOCAL_MAX_CHORD
+        && snapped_err >= DIAGONAL_TANGENT_LOCAL_SNAPPED_ERR
+        && snapped_err - candidate_err >= DIAGONAL_TANGENT_LOCAL_GAIN
+        && candidate_err <= DIAGONAL_TANGENT_LOCAL_MAX_ERR;
+    if local_oversnap_gain {
+        return Some(DiagonalCandidateReason::Clean);
     }
 
     None
@@ -1886,8 +2128,21 @@ fn distance_points(a: Point, b: Point) -> f64 {
     ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
 }
 
-fn validate_final_outline_divergence(
-    path: &BezPath,
+fn count_path_segments(path: &BezPath) -> (usize, usize) {
+    let mut curves = 0;
+    let mut lines = 0;
+    for el in path.elements() {
+        match el {
+            PathEl::CurveTo(..) => curves += 1,
+            PathEl::LineTo(_) => lines += 1,
+            _ => {}
+        }
+    }
+    (curves, lines)
+}
+
+fn validate_or_repair_final_outline_divergence(
+    path: &mut BezPath,
     source: &[(f64, f64)],
     diagnostics: &mut TraceDiagnostics,
 ) {
@@ -1901,14 +2156,1019 @@ fn validate_final_outline_divergence(
 
     if std::env::var("IMG2BEZ_DEBUG_FINAL_VALIDATE").is_ok() {
         eprintln!(
-            "  final-validate dev={:.1} threshold={:.1}",
-            final_deviation, threshold,
+            "  final-validate dev={:.1} threshold={:.1} source_points={}",
+            final_deviation,
+            threshold,
+            source.len(),
         );
     }
 
     if final_deviation > threshold {
         diagnostics.final_outline_divergences += 1;
+        if source_polygon_is_rectilinear(source) {
+            *path = source_polygon_line_path(source);
+            diagnostics.final_outline_repairs += 1;
+            if std::env::var("IMG2BEZ_DEBUG_FINAL_VALIDATE").is_ok() {
+                eprintln!("  final-repair rectilinear source polygon fallback");
+            }
+        } else if let Some(repair) =
+            local_segment_source_fallback(path, source, final_deviation, threshold)
+        {
+            if std::env::var("IMG2BEZ_DEBUG_FINAL_VALIDATE").is_ok() {
+                let repaired_deviation = symmetric_path_deviation(&repair, source);
+                eprintln!(
+                    "  final-repair local segment dev={:.1} oncurves={}",
+                    repaired_deviation,
+                    count_path_oncurves(&repair),
+                );
+            }
+            *path = repair;
+            curveify_smooth_line_chains(path);
+            diagnostics.final_outline_repairs += 1;
+        } else if let Some(repair) =
+            bounded_simplified_source_fallback(path, source, final_deviation, threshold)
+        {
+            if std::env::var("IMG2BEZ_DEBUG_FINAL_VALIDATE").is_ok() {
+                let repaired_deviation = symmetric_path_deviation(&repair, source);
+                eprintln!(
+                    "  final-repair source fallback dev={:.1} oncurves={}",
+                    repaired_deviation,
+                    count_path_oncurves(&repair),
+                );
+            }
+            *path = repair;
+            curveify_smooth_line_chains(path);
+            diagnostics.final_outline_repairs += 1;
+        }
+        straighten_nearly_linear_curve_segments(path);
     }
+}
+
+fn straighten_source_backed_curve_segments(path: &mut BezPath, source: &[(f64, f64)]) -> usize {
+    if source.len() < 3 {
+        return 0;
+    }
+
+    let mut out = BezPath::new();
+    let mut contour_start = None;
+    let mut cursor = None;
+    let mut repaired = 0usize;
+
+    for &element in path.elements() {
+        match element {
+            PathEl::MoveTo(point) => {
+                out.move_to(point);
+                contour_start = Some(point);
+                cursor = Some(point);
+            }
+            PathEl::LineTo(point) => {
+                out.line_to(point);
+                cursor = Some(point);
+            }
+            PathEl::CurveTo(control1, control2, point) => {
+                if let Some(start) = cursor {
+                    if source_backed_curve_should_be_line(start, control1, control2, point, source)
+                    {
+                        out.line_to(point);
+                        repaired += 1;
+                    } else {
+                        out.curve_to(control1, control2, point);
+                    }
+                } else {
+                    out.curve_to(control1, control2, point);
+                }
+                cursor = Some(point);
+            }
+            PathEl::QuadTo(control, point) => {
+                out.quad_to(control, point);
+                cursor = Some(point);
+            }
+            PathEl::ClosePath => {
+                out.push(PathEl::ClosePath);
+                cursor = contour_start;
+            }
+        }
+    }
+
+    if repaired > 0 {
+        snap_and_merge_lines(&mut out);
+        *path = out;
+        if std::env::var("IMG2BEZ_DEBUG_FINAL_VALIDATE").is_ok() {
+            eprintln!("  final-repair source-backed lines={}", repaired);
+        }
+    }
+
+    repaired
+}
+
+fn source_backed_curve_should_be_line(
+    start: Point,
+    control1: Point,
+    control2: Point,
+    end: Point,
+    source: &[(f64, f64)],
+) -> bool {
+    let chord = distance_points(start, end);
+    if chord < SOURCE_BACKED_LINE_MIN_CHORD {
+        return false;
+    }
+
+    let start_idx = nearest_source_index(start, source);
+    let end_idx = nearest_source_index(end, source);
+    if start_idx == end_idx {
+        return false;
+    }
+
+    let tolerance = source_backed_line_tolerance(chord);
+    for mut span in candidate_source_spans(source, start_idx, end_idx) {
+        if span.len() < 3 {
+            continue;
+        }
+        span[0] = (start.x, start.y);
+        let last = span.len() - 1;
+        span[last] = (end.x, end.y);
+
+        if collinear_deviation(&span) > tolerance {
+            continue;
+        }
+
+        let line_segment = PathSegment {
+            start,
+            end,
+            element: PathEl::LineTo(end),
+        };
+        let line_deviation = segment_to_source_span_deviation(&line_segment, &span);
+        if line_deviation <= tolerance * 1.25 {
+            return true;
+        }
+
+        let control_deviation =
+            point_line_dist(control1, start, end).max(point_line_dist(control2, start, end));
+        if line_deviation <= tolerance * 1.8 && control_deviation <= tolerance * 1.8 {
+            return true;
+        }
+    }
+
+    false
+}
+
+fn source_backed_line_tolerance(chord: f64) -> f64 {
+    (chord * SOURCE_BACKED_LINE_REL_TOLERANCE).max(SOURCE_BACKED_LINE_ABS_TOLERANCE)
+}
+
+fn straighten_nearly_linear_curve_segments(path: &mut BezPath) -> usize {
+    let mut out = BezPath::new();
+    let mut contour_start = None;
+    let mut cursor = None;
+    let mut repaired = 0usize;
+
+    for &element in path.elements() {
+        match element {
+            PathEl::MoveTo(point) => {
+                out.move_to(point);
+                contour_start = Some(point);
+                cursor = Some(point);
+            }
+            PathEl::LineTo(point) => {
+                out.line_to(point);
+                cursor = Some(point);
+            }
+            PathEl::CurveTo(control1, control2, point) => {
+                if let Some(start) = cursor {
+                    if nearly_linear_cubic_should_be_line(start, control1, control2, point) {
+                        out.line_to(point);
+                        repaired += 1;
+                    } else {
+                        out.curve_to(control1, control2, point);
+                    }
+                } else {
+                    out.curve_to(control1, control2, point);
+                }
+                cursor = Some(point);
+            }
+            PathEl::QuadTo(control, point) => {
+                out.quad_to(control, point);
+                cursor = Some(point);
+            }
+            PathEl::ClosePath => {
+                out.push(PathEl::ClosePath);
+                cursor = contour_start;
+            }
+        }
+    }
+
+    if repaired > 0 {
+        snap_and_merge_lines(&mut out);
+        *path = out;
+        if std::env::var("IMG2BEZ_DEBUG_FINAL_VALIDATE").is_ok() {
+            eprintln!("  final-repair near-linear curves={}", repaired);
+        }
+    }
+
+    repaired
+}
+
+fn curveify_smooth_line_chains(path: &mut BezPath) -> usize {
+    let mut out = BezPath::new();
+    let mut contour_start = None;
+    let mut cursor = None;
+    let mut line_chain: Vec<Point> = Vec::new();
+    let mut repaired = 0usize;
+
+    for &element in path.elements() {
+        match element {
+            PathEl::MoveTo(point) => {
+                repaired += flush_curveified_line_chain(&mut out, &mut line_chain);
+                out.move_to(point);
+                contour_start = Some(point);
+                cursor = Some(point);
+            }
+            PathEl::LineTo(point) => {
+                if line_chain.is_empty() {
+                    if let Some(start) = cursor {
+                        line_chain.push(start);
+                    }
+                }
+                line_chain.push(point);
+                cursor = Some(point);
+            }
+            PathEl::CurveTo(control1, control2, point) => {
+                repaired += flush_curveified_line_chain(&mut out, &mut line_chain);
+                out.curve_to(control1, control2, point);
+                cursor = Some(point);
+            }
+            PathEl::QuadTo(control, point) => {
+                repaired += flush_curveified_line_chain(&mut out, &mut line_chain);
+                out.quad_to(control, point);
+                cursor = Some(point);
+            }
+            PathEl::ClosePath => {
+                repaired += flush_curveified_line_chain(&mut out, &mut line_chain);
+                out.push(PathEl::ClosePath);
+                cursor = contour_start;
+            }
+        }
+    }
+
+    repaired += flush_curveified_line_chain(&mut out, &mut line_chain);
+
+    if repaired > 0 {
+        snap_and_merge_lines(&mut out);
+        *path = out;
+        if std::env::var("IMG2BEZ_DEBUG_FINAL_VALIDATE").is_ok() {
+            eprintln!("  final-repair curveified line chains={}", repaired);
+        }
+    }
+
+    repaired
+}
+
+fn flush_curveified_line_chain(out: &mut BezPath, line_chain: &mut Vec<Point>) -> usize {
+    if line_chain.len() < 2 {
+        line_chain.clear();
+        return 0;
+    }
+
+    let mut repaired = 0usize;
+    let mut start = 0usize;
+    for i in 1..line_chain.len().saturating_sub(1) {
+        if line_chain_turn_is_sharp(line_chain[i - 1], line_chain[i], line_chain[i + 1]) {
+            repaired += append_curveified_line_subchain(out, &line_chain[start..=i]);
+            start = i;
+        }
+    }
+    repaired += append_curveified_line_subchain(out, &line_chain[start..]);
+
+    line_chain.clear();
+    repaired
+}
+
+fn append_curveified_line_subchain(out: &mut BezPath, points: &[Point]) -> usize {
+    if points.len() < 2 {
+        return 0;
+    }
+
+    if line_chain_should_be_curve(points) {
+        let raw: Vec<(f64, f64)> = points.iter().map(|point| (point.x, point.y)).collect();
+        let fit_points = laplacian_smooth(&raw, FINAL_REPAIR_SMOOTH_ITERATIONS, false);
+        let (section_path, _) =
+            fit_validated_cubic_section_with_tangents(&fit_points, &raw, 0, None, None);
+        let (curves, _) = count_path_segments(&section_path);
+        let deviation = open_path_deviation_to_points(&section_path, points);
+        let chord = distance_points(points[0], *points.last().unwrap());
+        let max_deviation = (chord * 0.07).max(6.0);
+        if curves > 0 && deviation <= max_deviation {
+            append_open_path(out, &section_path);
+            1
+        } else {
+            append_line_chain(out, points);
+            0
+        }
+    } else {
+        append_line_chain(out, points);
+        0
+    }
+}
+
+fn append_line_chain(out: &mut BezPath, line_chain: &[Point]) {
+    for point in line_chain.iter().skip(1) {
+        out.line_to(*point);
+    }
+}
+
+fn line_chain_should_be_curve(points: &[Point]) -> bool {
+    if points.len() < CURVEIFY_LINE_CHAIN_MIN_SEGMENTS + 1 {
+        return false;
+    }
+
+    let chord = distance_points(points[0], *points.last().unwrap());
+    if chord < CURVEIFY_LINE_CHAIN_MIN_CHORD {
+        return false;
+    }
+
+    let raw: Vec<(f64, f64)> = points.iter().map(|point| (point.x, point.y)).collect();
+    let deviation = collinear_deviation(&raw);
+    if deviation < CURVEIFY_LINE_CHAIN_MIN_DEVIATION.max(chord * 0.035) {
+        return false;
+    }
+
+    let mut measured = 0usize;
+    let mut rectilinear = 0usize;
+    for segment in points.windows(2) {
+        let dx = (segment[1].x - segment[0].x).abs();
+        let dy = (segment[1].y - segment[0].y).abs();
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 1e-9 {
+            continue;
+        }
+        measured += 1;
+        if dx.min(dy) <= 2.0_f64.max(len * 0.08) {
+            rectilinear += 1;
+        }
+    }
+    if measured == 0
+        || rectilinear as f64 / measured as f64 >= CURVEIFY_LINE_CHAIN_MAX_RECTILINEAR_RATIO
+    {
+        return false;
+    }
+
+    for triple in points.windows(3) {
+        let a = triple[0];
+        let b = triple[1];
+        let c = triple[2];
+        let ux = b.x - a.x;
+        let uy = b.y - a.y;
+        let vx = c.x - b.x;
+        let vy = c.y - b.y;
+        let u_len = (ux * ux + uy * uy).sqrt();
+        let v_len = (vx * vx + vy * vy).sqrt();
+        if u_len < 1e-9 || v_len < 1e-9 {
+            continue;
+        }
+        let dot = (ux * vx + uy * vy) / (u_len * v_len);
+        if dot < CURVEIFY_LINE_CHAIN_MIN_TURN_DOT {
+            return false;
+        }
+    }
+
+    true
+}
+
+fn line_chain_turn_is_sharp(a: Point, b: Point, c: Point) -> bool {
+    line_chain_turn_dot(a, b, c).is_some_and(|dot| dot < CURVEIFY_LINE_CHAIN_MIN_TURN_DOT)
+}
+
+fn line_chain_turn_dot(a: Point, b: Point, c: Point) -> Option<f64> {
+    let ux = b.x - a.x;
+    let uy = b.y - a.y;
+    let vx = c.x - b.x;
+    let vy = c.y - b.y;
+    let u_len = (ux * ux + uy * uy).sqrt();
+    let v_len = (vx * vx + vy * vy).sqrt();
+    if u_len < 1e-9 || v_len < 1e-9 {
+        return None;
+    }
+    Some((ux * vx + uy * vy) / (u_len * v_len))
+}
+
+fn open_path_deviation_to_points(path: &BezPath, points: &[Point]) -> f64 {
+    if points.len() < 2 {
+        return 0.0;
+    }
+
+    let raw: Vec<(f64, f64)> = points.iter().map(|point| (point.x, point.y)).collect();
+    let mut path_samples = Vec::new();
+    for segment in path_segments(path) {
+        let mut samples = sample_path_segment(&segment);
+        if !path_samples.is_empty() && !samples.is_empty() {
+            samples.remove(0);
+        }
+        path_samples.extend(samples);
+    }
+
+    if path_samples.len() < 2 {
+        return f64::MAX;
+    }
+
+    let mut max_points_to_path = 0.0_f64;
+    for point in points {
+        max_points_to_path =
+            max_points_to_path.max(distance_to_open_point_polyline(*point, &path_samples));
+    }
+
+    let mut max_path_to_points = 0.0_f64;
+    for sample in path_samples {
+        max_path_to_points = max_path_to_points.max(distance_to_polyline(sample, &raw).0);
+    }
+
+    max_points_to_path.max(max_path_to_points)
+}
+
+fn nearly_linear_cubic_should_be_line(
+    start: Point,
+    control1: Point,
+    control2: Point,
+    end: Point,
+) -> bool {
+    let chord = distance_points(start, end);
+    if chord < NEAR_LINEAR_CURVE_MIN_CHORD {
+        return false;
+    }
+
+    let tolerance = (chord * NEAR_LINEAR_CURVE_REL_TOLERANCE).max(NEAR_LINEAR_CURVE_ABS_TOLERANCE);
+    point_line_dist(control1, start, end) <= tolerance
+        && point_line_dist(control2, start, end) <= tolerance
+        && control_projection_in_segment(control1, start, end)
+        && control_projection_in_segment(control2, start, end)
+}
+
+fn control_projection_in_segment(control: Point, start: Point, end: Point) -> bool {
+    let dx = end.x - start.x;
+    let dy = end.y - start.y;
+    let len_sq = dx * dx + dy * dy;
+    if len_sq < 1e-12 {
+        return false;
+    }
+    let t = ((control.x - start.x) * dx + (control.y - start.y) * dy) / len_sq;
+    (-0.15..=1.15).contains(&t)
+}
+
+fn local_segment_source_fallback(
+    path: &BezPath,
+    source: &[(f64, f64)],
+    final_deviation: f64,
+    threshold: f64,
+) -> Option<BezPath> {
+    let segments = path_segments(path);
+    if segments.len() < 2 {
+        return None;
+    }
+
+    let current_oncurves = count_path_oncurves(path);
+    let max_oncurves = current_oncurves + 8;
+    let min_oncurves = current_oncurves.saturating_sub(2);
+    let mut best_repair: Option<(BezPath, f64, usize, usize)> = None;
+
+    for (segment_index, segment) in segments.iter().enumerate() {
+        if distance_points(segment.start, segment.end) < 12.0 {
+            continue;
+        }
+
+        let start_idx = nearest_source_index(segment.start, source);
+        let end_idx = nearest_source_index(segment.end, source);
+        if start_idx == end_idx {
+            continue;
+        }
+
+        let spans = candidate_source_spans(source, start_idx, end_idx);
+        if spans.is_empty() {
+            continue;
+        }
+
+        for mut span in spans {
+            span[0] = (segment.start.x, segment.start.y);
+            let last = span.len() - 1;
+            span[last] = (segment.end.x, segment.end.y);
+
+            let current_segment_deviation = segment_to_source_span_deviation(segment, &span);
+            if current_segment_deviation <= threshold * 0.55 {
+                continue;
+            }
+
+            for tolerance_scale in [0.22, 0.16, 0.11] {
+                let tolerance = (threshold * tolerance_scale).max(2.5);
+                let replacement = source_polyline_refit_open_path(&span, tolerance);
+                let Some(candidate) =
+                    rebuild_path_replacing_segment(path, segment_index, &replacement)
+                else {
+                    continue;
+                };
+                let oncurves = count_path_oncurves(&candidate);
+                if oncurves < min_oncurves || oncurves > max_oncurves {
+                    continue;
+                }
+                if final_deviation >= threshold * 2.0 {
+                    let severe_min_oncurves = ((source.len() as f64) * 0.25).ceil() as usize;
+                    if oncurves < severe_min_oncurves {
+                        continue;
+                    }
+                }
+
+                let repaired_deviation = symmetric_path_deviation(&candidate, source);
+                if std::env::var("IMG2BEZ_DEBUG_FINAL_VALIDATE").is_ok() {
+                    eprintln!(
+                        "    final-local segment={} span_points={} tolerance={:.1} segment_dev={:.1} dev={:.1} oncurves={} max_oncurves={}",
+                        segment_index,
+                        span.len(),
+                        tolerance,
+                        current_segment_deviation,
+                        repaired_deviation,
+                        oncurves,
+                        max_oncurves,
+                    );
+                }
+                if repaired_deviation > threshold || repaired_deviation > final_deviation * 0.80 {
+                    continue;
+                }
+
+                let replace = best_repair
+                    .as_ref()
+                    .map(|(_, best_deviation, best_oncurves, _)| {
+                        repair_candidate_score(repaired_deviation, oncurves)
+                            < repair_candidate_score(*best_deviation, *best_oncurves)
+                    })
+                    .unwrap_or(true);
+                if replace {
+                    best_repair = Some((candidate, repaired_deviation, oncurves, segment_index));
+                }
+            }
+        }
+    }
+
+    if std::env::var("IMG2BEZ_DEBUG_FINAL_VALIDATE").is_ok() {
+        if let Some((_, deviation, oncurves, segment_index)) = best_repair.as_ref() {
+            eprintln!(
+                "    final-local selected segment={} dev={:.1} oncurves={}",
+                segment_index, deviation, oncurves,
+            );
+        }
+    }
+
+    best_repair.map(|(repair, _, _, _)| repair)
+}
+
+fn candidate_source_spans(
+    source: &[(f64, f64)],
+    start_idx: usize,
+    end_idx: usize,
+) -> Vec<Vec<(f64, f64)>> {
+    let total = source.len();
+    let mut spans = Vec::new();
+
+    let forward = extract_cyclic(source, start_idx, end_idx, total);
+    if forward.len() >= 4 && forward.len() <= total.saturating_sub(1) {
+        spans.push(forward);
+    }
+
+    let mut backward = extract_cyclic(source, end_idx, start_idx, total);
+    backward.reverse();
+    if backward.len() >= 4
+        && backward.len() <= total.saturating_sub(1)
+        && spans.first().map(|span| span != &backward).unwrap_or(true)
+    {
+        spans.push(backward);
+    }
+
+    spans
+}
+
+fn bounded_simplified_source_fallback(
+    path: &BezPath,
+    source: &[(f64, f64)],
+    final_deviation: f64,
+    threshold: f64,
+) -> Option<BezPath> {
+    let current_oncurves = count_path_oncurves(path);
+    let max_oncurves = current_oncurves + 16;
+    let mut best_repair: Option<(BezPath, f64, usize, &'static str)> = None;
+    for tolerance_scale in [0.35, 0.30, 0.25, 0.18, 0.12] {
+        let tolerance = (threshold * tolerance_scale).max(4.0);
+        for (candidate_kind, fallback) in [
+            ("span", source_polygon_refit_path(source, tolerance)),
+            ("smooth", source_polygon_smooth_fit_path(source, tolerance)),
+        ] {
+            let oncurves = count_path_oncurves(&fallback);
+            let repaired_deviation = symmetric_path_deviation(&fallback, source);
+            if std::env::var("IMG2BEZ_DEBUG_FINAL_VALIDATE").is_ok() {
+                eprintln!(
+                    "    final-repair candidate kind={} tolerance={:.1} dev={:.1} oncurves={} max_oncurves={}",
+                    candidate_kind, tolerance, repaired_deviation, oncurves, max_oncurves,
+                );
+            }
+            if oncurves < current_oncurves || oncurves > max_oncurves {
+                continue;
+            }
+            let max_repaired_deviation = if candidate_kind == "smooth" {
+                threshold * 0.90
+            } else {
+                threshold
+            };
+            let min_improvement = if candidate_kind == "smooth" {
+                final_deviation * 0.85
+            } else {
+                final_deviation * 0.65
+            };
+            if repaired_deviation > max_repaired_deviation || repaired_deviation > min_improvement {
+                continue;
+            }
+            let replace = best_repair
+                .as_ref()
+                .map(|(_, best_deviation, best_oncurves, _)| {
+                    let good_enough = threshold * FINAL_REPAIR_GOOD_ENOUGH_REL_TOLERANCE;
+                    let candidate_good_enough = repaired_deviation <= good_enough;
+                    let best_good_enough = *best_deviation <= good_enough;
+                    if candidate_good_enough && best_good_enough {
+                        oncurves < *best_oncurves
+                            || (oncurves == *best_oncurves && repaired_deviation < *best_deviation)
+                    } else if candidate_good_enough != best_good_enough {
+                        candidate_good_enough
+                    } else {
+                        repair_candidate_score(repaired_deviation, oncurves)
+                            < repair_candidate_score(*best_deviation, *best_oncurves)
+                    }
+                })
+                .unwrap_or(true);
+            if replace {
+                best_repair = Some((fallback, repaired_deviation, oncurves, candidate_kind));
+            }
+        }
+    }
+    if std::env::var("IMG2BEZ_DEBUG_FINAL_VALIDATE").is_ok() {
+        if let Some((_, deviation, oncurves, kind)) = best_repair.as_ref() {
+            eprintln!(
+                "    final-repair selected kind={} dev={:.1} oncurves={}",
+                kind, deviation, oncurves,
+            );
+        }
+    }
+    best_repair.map(|(repair, _, _, _)| repair)
+}
+
+fn repair_candidate_score(deviation: f64, oncurves: usize) -> f64 {
+    deviation + oncurves as f64 * FINAL_REPAIR_ONCURVE_SCORE_WEIGHT
+}
+
+fn count_path_oncurves(path: &BezPath) -> usize {
+    path.elements()
+        .iter()
+        .filter(|element| {
+            matches!(
+                element,
+                PathEl::MoveTo(_) | PathEl::LineTo(_) | PathEl::QuadTo(..) | PathEl::CurveTo(..)
+            )
+        })
+        .count()
+}
+
+#[derive(Clone, Copy)]
+struct PathSegment {
+    start: Point,
+    end: Point,
+    element: PathEl,
+}
+
+fn path_segments(path: &BezPath) -> Vec<PathSegment> {
+    let mut segments = Vec::new();
+    let mut contour_start = None;
+    let mut cursor = None;
+
+    for &element in path.elements() {
+        match element {
+            PathEl::MoveTo(point) => {
+                contour_start = Some(point);
+                cursor = Some(point);
+            }
+            PathEl::LineTo(point) | PathEl::QuadTo(_, point) | PathEl::CurveTo(_, _, point) => {
+                if let Some(start) = cursor {
+                    segments.push(PathSegment {
+                        start,
+                        end: point,
+                        element,
+                    });
+                }
+                cursor = Some(point);
+            }
+            PathEl::ClosePath => {
+                cursor = contour_start;
+            }
+        }
+    }
+
+    segments
+}
+
+fn nearest_source_index(point: Point, source: &[(f64, f64)]) -> usize {
+    let mut best_index = 0usize;
+    let mut best_distance = f64::MAX;
+    for (idx, &(x, y)) in source.iter().enumerate() {
+        let distance = distance_points(point, Point::new(x, y));
+        if distance < best_distance {
+            best_distance = distance;
+            best_index = idx;
+        }
+    }
+    best_index
+}
+
+fn segment_to_source_span_deviation(segment: &PathSegment, source_span: &[(f64, f64)]) -> f64 {
+    let samples = sample_path_segment(segment);
+    if samples.len() < 2 || source_span.len() < 2 {
+        return 0.0;
+    }
+
+    let mut max_source_to_segment = 0.0_f64;
+    for &(x, y) in source_span {
+        max_source_to_segment =
+            max_source_to_segment.max(distance_to_open_point_polyline(Point::new(x, y), &samples));
+    }
+
+    let mut max_segment_to_source = 0.0_f64;
+    for sample in samples {
+        max_segment_to_source =
+            max_segment_to_source.max(distance_to_polyline(sample, source_span).0);
+    }
+
+    max_source_to_segment.max(max_segment_to_source)
+}
+
+fn sample_path_segment(segment: &PathSegment) -> Vec<Point> {
+    let mut samples = vec![segment.start];
+    match segment.element {
+        PathEl::LineTo(point) | PathEl::QuadTo(_, point) => {
+            push_line_samples(&mut samples, segment.start, point);
+        }
+        PathEl::CurveTo(p1, p2, p3) => {
+            for i in 1..=FINAL_PATH_CURVE_SAMPLES {
+                let t = i as f64 / FINAL_PATH_CURVE_SAMPLES as f64;
+                samples.push(cubic_point(segment.start, p1, p2, p3, t));
+            }
+        }
+        _ => {}
+    }
+    samples
+}
+
+fn distance_to_open_point_polyline(point: Point, polyline: &[Point]) -> f64 {
+    let mut best = f64::MAX;
+    for segment in polyline.windows(2) {
+        best = best.min(distance_point_to_segment(point, segment[0], segment[1]));
+    }
+    best
+}
+
+fn rebuild_path_replacing_segment(
+    path: &BezPath,
+    target_segment: usize,
+    replacement: &BezPath,
+) -> Option<BezPath> {
+    if replacement.elements().len() < 2 {
+        return None;
+    }
+
+    let mut out = BezPath::new();
+    let mut segment_index = 0usize;
+    let mut replaced = false;
+
+    for &element in path.elements() {
+        match element {
+            PathEl::LineTo(_) | PathEl::QuadTo(..) | PathEl::CurveTo(..) => {
+                if segment_index == target_segment {
+                    append_open_path(&mut out, replacement);
+                    replaced = true;
+                } else {
+                    out.push(element);
+                }
+                segment_index += 1;
+            }
+            _ => out.push(element),
+        }
+    }
+
+    if replaced {
+        snap_and_merge_lines(&mut out);
+        Some(out)
+    } else {
+        None
+    }
+}
+
+fn source_polygon_is_rectilinear(source: &[(f64, f64)]) -> bool {
+    if source.len() < 4 {
+        return false;
+    }
+
+    let mut measured = 0usize;
+    let mut rectilinear = 0usize;
+    for i in 0..source.len() {
+        let a = source[i];
+        let b = source[(i + 1) % source.len()];
+        let dx = (b.0 - a.0).abs();
+        let dy = (b.1 - a.1).abs();
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 1e-6 {
+            continue;
+        }
+        measured += 1;
+        if dx.min(dy) <= 2.0_f64.max(len * 0.08) {
+            rectilinear += 1;
+        }
+    }
+
+    measured >= 4 && rectilinear as f64 / measured as f64 >= 0.85
+}
+
+fn source_polygon_line_path(source: &[(f64, f64)]) -> BezPath {
+    source_points_line_path(source)
+}
+
+fn source_polygon_refit_path(source: &[(f64, f64)], tolerance: f64) -> BezPath {
+    let split_indices = simplify_closed_polyline_indices(source, tolerance);
+    if split_indices.len() < 3 {
+        return source_polygon_line_path(source);
+    }
+
+    let mut path = BezPath::new();
+    let first = source[split_indices[0]];
+    path.move_to(Point::new(first.0, first.1));
+
+    for i in 0..split_indices.len() {
+        let start = split_indices[i];
+        let end = split_indices[(i + 1) % split_indices.len()];
+        let segment = extract_cyclic(source, start, end, source.len());
+        let end_point = source[end];
+        if segment.len() <= 2 || final_repair_section_should_be_line(&segment) {
+            path.line_to(Point::new(end_point.0, end_point.1));
+            continue;
+        }
+
+        let fit_points = laplacian_smooth(&segment, FINAL_REPAIR_SMOOTH_ITERATIONS, false);
+        let (section_path, _) =
+            fit_validated_cubic_section_with_tangents(&fit_points, &segment, 0, None, None);
+        append_open_path(&mut path, &section_path);
+    }
+
+    path.push(PathEl::ClosePath);
+    snap_and_merge_lines(&mut path);
+    path
+}
+
+fn source_polyline_refit_open_path(source: &[(f64, f64)], tolerance: f64) -> BezPath {
+    let mut path = BezPath::new();
+    if source.is_empty() {
+        return path;
+    }
+
+    let split_indices = simplify_open_polyline_indices(source, tolerance);
+    let first = source[split_indices[0]];
+    path.move_to(Point::new(first.0, first.1));
+
+    for window in split_indices.windows(2) {
+        let start = window[0];
+        let end = window[1];
+        let segment = &source[start..=end];
+        let end_point = source[end];
+        if segment.len() <= 2 || final_repair_section_should_be_line(segment) {
+            path.line_to(Point::new(end_point.0, end_point.1));
+            continue;
+        }
+
+        let fit_points = laplacian_smooth(segment, FINAL_REPAIR_SMOOTH_ITERATIONS, false);
+        let (section_path, _) =
+            fit_validated_cubic_section_with_tangents(&fit_points, segment, 0, None, None);
+        append_open_path(&mut path, &section_path);
+    }
+
+    snap_and_merge_lines(&mut path);
+    path
+}
+
+fn source_polygon_smooth_fit_path(source: &[(f64, f64)], tolerance: f64) -> BezPath {
+    let smoothed = laplacian_smooth(source, FINAL_REPAIR_SMOOTH_ITERATIONS + 1, true);
+    let mut path = fit_smooth_closed(&smoothed, (tolerance * 0.25).max(1.5));
+    snap_and_merge_lines(&mut path);
+    path
+}
+
+fn final_repair_section_should_be_line(points: &[(f64, f64)]) -> bool {
+    if points.len() <= 2 {
+        return true;
+    }
+    let p0 = points[0];
+    let pn = points[points.len() - 1];
+    let chord = ((pn.0 - p0.0).powi(2) + (pn.1 - p0.1).powi(2)).sqrt();
+    let tolerance = source_backed_line_tolerance(chord);
+    collinear_deviation(points) <= tolerance
+}
+
+fn append_open_path(target: &mut BezPath, source: &BezPath) {
+    for element in source.elements().iter().skip(1) {
+        if matches!(element, PathEl::ClosePath) {
+            continue;
+        }
+        target.push(*element);
+    }
+}
+
+fn source_points_line_path(source: &[(f64, f64)]) -> BezPath {
+    let mut path = BezPath::new();
+    if let Some(&(x, y)) = source.first() {
+        path.move_to(Point::new(x, y));
+        for &(x, y) in source.iter().skip(1) {
+            path.line_to(Point::new(x, y));
+        }
+        path.push(PathEl::ClosePath);
+        snap_and_merge_lines(&mut path);
+    }
+    path
+}
+
+fn simplify_closed_polyline_indices(points: &[(f64, f64)], tolerance: f64) -> Vec<usize> {
+    if points.len() <= 4 {
+        return (0..points.len()).collect();
+    }
+
+    let mut open: Vec<(usize, (f64, f64))> = points.iter().copied().enumerate().collect();
+    open.push((0, points[0]));
+    let mut simplified = rdp_simplify_indices(&open, tolerance);
+    if simplified.len() > 1 {
+        let first = simplified[0];
+        if let Some(&last) = simplified.last() {
+            if first == last {
+                simplified.pop();
+            }
+        }
+    }
+    if simplified.len() < 4 {
+        (0..points.len()).collect()
+    } else {
+        simplified
+    }
+}
+
+fn simplify_open_polyline_indices(points: &[(f64, f64)], tolerance: f64) -> Vec<usize> {
+    if points.len() <= 2 {
+        return (0..points.len()).collect();
+    }
+
+    let open: Vec<(usize, (f64, f64))> = points.iter().copied().enumerate().collect();
+    let mut simplified = rdp_simplify_indices(&open, tolerance);
+    simplified.sort_unstable();
+    simplified.dedup();
+    if !simplified.contains(&0) {
+        simplified.insert(0, 0);
+    }
+    let last = points.len() - 1;
+    if !simplified.contains(&last) {
+        simplified.push(last);
+    }
+    simplified.sort_unstable();
+    simplified
+}
+
+fn rdp_simplify_indices(points: &[(usize, (f64, f64))], tolerance: f64) -> Vec<usize> {
+    if points.len() <= 2 {
+        return points.iter().map(|(idx, _)| *idx).collect();
+    }
+
+    let first = points[0].1;
+    let last = points[points.len() - 1].1;
+    let mut max_distance = 0.0_f64;
+    let mut split_index = 0usize;
+    for (idx, &(_, point)) in points[1..points.len() - 1].iter().enumerate() {
+        let distance = distance_tuple_to_segment(point, first, last);
+        if distance > max_distance {
+            max_distance = distance;
+            split_index = idx + 1;
+        }
+    }
+
+    if max_distance <= tolerance {
+        return vec![points[0].0, points[points.len() - 1].0];
+    }
+
+    let mut left = rdp_simplify_indices(&points[..=split_index], tolerance);
+    let right = rdp_simplify_indices(&points[split_index..], tolerance);
+    left.pop();
+    left.extend(right);
+    left
+}
+
+fn distance_tuple_to_segment(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+    distance_point_to_segment(
+        Point::new(p.0, p.1),
+        Point::new(a.0, a.1),
+        Point::new(b.0, b.1),
+    )
 }
 
 fn symmetric_path_deviation(path: &BezPath, source: &[(f64, f64)]) -> f64 {
@@ -2023,6 +3283,11 @@ fn distance_to_closed_tuple_polyline(p: Point, polyline: &[(f64, f64)]) -> f64 {
 }
 
 fn polygon_bbox_diagonal(points: &[(f64, f64)]) -> f64 {
+    let (min_x, min_y, max_x, max_y) = polygon_bbox(points);
+    ((max_x - min_x).powi(2) + (max_y - min_y).powi(2)).sqrt()
+}
+
+fn polygon_bbox(points: &[(f64, f64)]) -> (f64, f64, f64, f64) {
     let mut min_x = f64::MAX;
     let mut max_x = f64::MIN;
     let mut min_y = f64::MAX;
@@ -2033,7 +3298,7 @@ fn polygon_bbox_diagonal(points: &[(f64, f64)]) -> f64 {
         min_y = min_y.min(y);
         max_y = max_y.max(y);
     }
-    ((max_x - min_x).powi(2) + (max_y - min_y).powi(2)).sqrt()
+    (min_x, min_y, max_x, max_y)
 }
 
 /// Search a grid of (sa, sb) handle-length factors for the
@@ -2638,13 +3903,84 @@ mod tests {
 
     #[test]
     fn large_visible_oversnap_can_override_at_corner_join() {
-        // Corner-to-curve joins can need a diagonal outgoing handle even when
-        // the improvement is smaller than the broad clean-gain rule.
+        // Corner-to-curve joins can need a diagonal handle even when they are
+        // shorter than the broad clean-gain rule. Keep this limited to tight
+        // fits so a loose diagonal candidate does not damage editable point
+        // structure just because it has lower error than a snapped handle.
         assert_eq!(
-            diagonal_candidate_reason(7.09, 4.54, 231.8, true),
+            diagonal_candidate_reason(6.05, 1.15, 139.3, true),
             Some(DiagonalCandidateReason::Visible)
         );
-        assert_eq!(diagonal_candidate_reason(7.09, 4.54, 231.8, false), None);
+        assert_eq!(
+            diagonal_candidate_reason(5.21, 2.43, 192.3, true),
+            Some(DiagonalCandidateReason::Visible)
+        );
+        assert_eq!(diagonal_candidate_reason(6.05, 1.15, 139.3, false), None);
+        assert_eq!(
+            diagonal_candidate_reason(7.09, 3.90, 231.8, true),
+            Some(DiagonalCandidateReason::Visible)
+        );
+        assert_eq!(diagonal_candidate_reason(7.09, 4.10, 231.8, true), None);
+    }
+
+    #[test]
+    fn tight_local_oversnap_can_override_without_join_context() {
+        // App-style traces expose short smooth sections where the H/V snap
+        // visibly pulls away from the raster even without adjacent line/corner
+        // context. Allow only tight, clearly better diagonal fits.
+        assert_eq!(
+            diagonal_candidate_reason(6.03, 1.48, 114.3, false),
+            Some(DiagonalCandidateReason::Clean)
+        );
+        assert_eq!(
+            diagonal_candidate_reason(5.21, 1.19, 52.5, false),
+            Some(DiagonalCandidateReason::Clean)
+        );
+        assert_eq!(diagonal_candidate_reason(5.21, 1.19, 52.5, true), None);
+        assert_eq!(diagonal_candidate_reason(5.14, 1.60, 74.7, false), None);
+        assert_eq!(diagonal_candidate_reason(4.20, 1.57, 58.2, false), None);
+        assert_eq!(diagonal_candidate_reason(6.03, 2.10, 114.3, false), None);
+    }
+
+    #[test]
+    fn adjacent_line_sections_allow_visible_oversnap_rescue() {
+        let sections = vec![
+            SectionInfo {
+                is_line: true,
+                raw: Vec::new(),
+                smoothed: Vec::new(),
+            },
+            SectionInfo {
+                is_line: false,
+                raw: Vec::new(),
+                smoothed: Vec::new(),
+            },
+            SectionInfo {
+                is_line: false,
+                raw: Vec::new(),
+                smoothed: Vec::new(),
+            },
+            SectionInfo {
+                is_line: false,
+                raw: Vec::new(),
+                smoothed: Vec::new(),
+            },
+        ];
+        let split_points = vec![10, 20, 30, 40];
+        let corner_set = HashSet::new();
+
+        assert!(visible_oversnap_allowed_for_section(
+            &sections,
+            &split_points,
+            1,
+            &corner_set
+        ));
+        assert!(!visible_oversnap_allowed_for_section(
+            &sections,
+            &split_points,
+            2,
+            &corner_set
+        ));
     }
 
     #[test]
@@ -2656,8 +3992,47 @@ mod tests {
     }
 
     #[test]
-    fn final_outline_guard_flags_major_right_angle_miss_without_replacing_path() {
-        let source = vec![(0.0, 0.0), (0.0, 120.0), (120.0, 120.0)];
+    fn dense_staircase_filter_only_runs_on_overdense_contours() {
+        let vertices: Vec<(f64, f64)> = (0..200)
+            .map(|i| {
+                let x = i as f64 * 4.0;
+                let y = (i as f64 / 12.0).sin() * 24.0;
+                (x, y)
+            })
+            .collect();
+        let split_points: Vec<usize> = (0..200).step_by(5).collect();
+        let mut alphas = vec![0.96; 200];
+        alphas[50] = 0.99;
+
+        let (filtered, removed) = filter_dense_staircase_corners(
+            &split_points,
+            &vertices,
+            &alphas,
+            0.8,
+            130,
+            vertices.len(),
+        );
+
+        assert!(removed > 0);
+        assert!(filtered.len() < split_points.len());
+        assert!(filtered.contains(&50));
+
+        let (unchanged, low_density_removed) = filter_dense_staircase_corners(
+            &split_points,
+            &vertices,
+            &alphas,
+            0.8,
+            20,
+            vertices.len(),
+        );
+
+        assert_eq!(low_density_removed, 0);
+        assert_eq!(unchanged, split_points);
+    }
+
+    #[test]
+    fn final_outline_guard_repairs_major_rectilinear_miss() {
+        let source = vec![(0.0, 0.0), (0.0, 120.0), (120.0, 120.0), (120.0, 0.0)];
         let mut bad = BezPath::new();
         bad.move_to(Point::new(0.0, 0.0));
         bad.curve_to(
@@ -2665,13 +4040,132 @@ mod tests {
             Point::new(120.0, 40.0),
             Point::new(120.0, 120.0),
         );
+        bad.line_to(Point::new(120.0, 0.0));
         bad.push(PathEl::ClosePath);
 
         let mut diagnostics = TraceDiagnostics::default();
-        let original_elements = bad.elements().to_vec();
-        validate_final_outline_divergence(&bad, &source, &mut diagnostics);
+        validate_or_repair_final_outline_divergence(&mut bad, &source, &mut diagnostics);
+        let (curves, lines) = count_path_segments(&bad);
 
         assert_eq!(diagnostics.final_outline_divergences, 1);
-        assert_eq!(bad.elements(), original_elements.as_slice());
+        assert_eq!(diagnostics.final_outline_repairs, 1);
+        assert_eq!(curves, 0);
+        assert!(lines >= 3);
+    }
+
+    #[test]
+    fn final_outline_guard_refits_major_curved_miss() {
+        let source: Vec<(f64, f64)> = (0..40)
+            .map(|i| {
+                let angle = 2.0 * std::f64::consts::PI * i as f64 / 40.0;
+                (120.0 + 100.0 * angle.cos(), 120.0 + 80.0 * angle.sin())
+            })
+            .collect();
+        let mut bad = BezPath::new();
+        bad.move_to(Point::new(20.0, 20.0));
+        bad.line_to(Point::new(220.0, 20.0));
+        bad.line_to(Point::new(220.0, 220.0));
+        bad.line_to(Point::new(20.0, 220.0));
+        bad.push(PathEl::ClosePath);
+
+        let mut diagnostics = TraceDiagnostics::default();
+        validate_or_repair_final_outline_divergence(&mut bad, &source, &mut diagnostics);
+        let (curves, _) = count_path_segments(&bad);
+        let threshold = FINAL_DIVERGENCE_ABS_TOLERANCE
+            .max(polygon_bbox_diagonal(&source) * FINAL_DIVERGENCE_REL_TOLERANCE);
+
+        assert_eq!(diagnostics.final_outline_divergences, 1);
+        assert_eq!(diagnostics.final_outline_repairs, 1);
+        assert!(curves > 0);
+        assert!(symmetric_path_deviation(&bad, &source) <= threshold);
+    }
+
+    #[test]
+    fn final_source_backed_line_repair_converts_clear_line_span() {
+        let source = vec![
+            (0.0, 0.0),
+            (0.0, 40.0),
+            (0.0, 80.0),
+            (0.0, 120.0),
+            (120.0, 120.0),
+            (120.0, 0.0),
+        ];
+        let mut path = BezPath::new();
+        path.move_to(Point::new(0.0, 0.0));
+        path.curve_to(
+            Point::new(40.0, 5.0),
+            Point::new(60.0, 115.0),
+            Point::new(0.0, 120.0),
+        );
+        path.line_to(Point::new(120.0, 120.0));
+        path.line_to(Point::new(120.0, 0.0));
+        path.push(PathEl::ClosePath);
+
+        let repairs = straighten_source_backed_curve_segments(&mut path, &source);
+        let (curves, lines) = count_path_segments(&path);
+
+        assert_eq!(repairs, 1);
+        assert_eq!(curves, 0);
+        assert!(lines >= 3);
+    }
+
+    #[test]
+    fn near_linear_curve_cleanup_keeps_bowed_curve() {
+        let mut path = BezPath::new();
+        path.move_to(Point::new(0.0, 0.0));
+        path.curve_to(
+            Point::new(40.0, 3.0),
+            Point::new(80.0, -3.0),
+            Point::new(120.0, 0.0),
+        );
+        path.curve_to(
+            Point::new(150.0, 80.0),
+            Point::new(190.0, 80.0),
+            Point::new(220.0, 0.0),
+        );
+        path.push(PathEl::ClosePath);
+
+        let repairs = straighten_nearly_linear_curve_segments(&mut path);
+        let (curves, lines) = count_path_segments(&path);
+
+        assert_eq!(repairs, 1);
+        assert_eq!(curves, 1);
+        assert_eq!(lines, 1);
+    }
+
+    #[test]
+    fn final_repair_curveifies_smooth_line_chain() {
+        let mut path = BezPath::new();
+        path.move_to(Point::new(100.0, 0.0));
+        path.line_to(Point::new(96.0, 28.0));
+        path.line_to(Point::new(82.0, 58.0));
+        path.line_to(Point::new(58.0, 82.0));
+        path.line_to(Point::new(28.0, 96.0));
+        path.line_to(Point::new(0.0, 100.0));
+        path.push(PathEl::ClosePath);
+
+        let repairs = curveify_smooth_line_chains(&mut path);
+        let (curves, lines) = count_path_segments(&path);
+
+        assert_eq!(repairs, 1);
+        assert!(curves > 0);
+        assert!(lines < 5);
+    }
+
+    #[test]
+    fn final_repair_curveify_keeps_rectilinear_chain() {
+        let mut path = BezPath::new();
+        path.move_to(Point::new(0.0, 0.0));
+        path.line_to(Point::new(0.0, 100.0));
+        path.line_to(Point::new(100.0, 100.0));
+        path.line_to(Point::new(100.0, 0.0));
+        path.push(PathEl::ClosePath);
+
+        let repairs = curveify_smooth_line_chains(&mut path);
+        let (curves, lines) = count_path_segments(&path);
+
+        assert_eq!(repairs, 0);
+        assert_eq!(curves, 0);
+        assert_eq!(lines, 3);
     }
 }

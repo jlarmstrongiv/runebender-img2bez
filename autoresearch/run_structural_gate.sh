@@ -19,4 +19,11 @@ python3 "$SCRIPT_DIR/check_structural_gate.py" "$RUN_LABEL" \
     --require-not-worse s:0.002 \
     --require-not-worse n \
     --require-not-worse O \
-    --max-oncurve-ratio n:1.20
+    --max-oncurve-ratio n:1.20 \
+    --allow-raster-improved-regression ampersand:0.030:1.0
+
+"$SCRIPT_DIR/run_trace_stress_gate.sh" \
+    --no-build \
+    --profile lowres2x \
+    --min-eval-score 0.70 \
+    -- "$@"

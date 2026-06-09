@@ -186,8 +186,8 @@ agent loop       →  keep/discard  (Claude proposes changes, keeps if mean_iou 
 # 1. Create a research branch
 git checkout -b autoresearch/$(date +%b%d | tr A-Z a-z)
 
-# 2. Activate the Python venv (needs ufoLib2 + drawbot-skia)
-source ~/Py/venvs/basic-fonts/bin/activate
+# 2. Prepare the repo-local Python venv
+./autoresearch/setup.sh
 
 # 3. Run the experiment harness
 ./autoresearch/run_experiment.sh
@@ -195,6 +195,11 @@ source ~/Py/venvs/basic-fonts/bin/activate
 # 4. Tell Claude to follow the instructions and run overnight
 # "Follow autoresearch/program.md and improve img2bez"
 ```
+
+The autoresearch scripts create and reuse `./.venv-autoresearch` by default.
+Dependencies are installed from `autoresearch/requirements.txt`, including
+`drawbot-skia` from `eliheuer/drawbot-skia`. Override the venv location with
+`IMG2BEZ_AUTORESEARCH_VENV=/path/to/venv` if needed.
 
 ### Current baseline
 
@@ -230,6 +235,8 @@ GLYPHS_FILTER="O S G" ./autoresearch/run_experiment.sh
 | File | Purpose |
 |------|---------|
 | `autoresearch/program.md` | Full instructions for Claude to follow as the research agent |
+| `autoresearch/ensure_venv.sh` | Repo-local Python venv bootstrap for autoresearch scripts |
+| `autoresearch/requirements.txt` | Python dependencies for rendering and reports |
 | `autoresearch/run_experiment.sh` | Experiment harness: render → trace → evaluate → report |
 | `autoresearch/render_glyph.py` | Render a `.glif` to PNG via drawbot-skia |
 | `autoresearch/setup.sh` | One-time setup check |
