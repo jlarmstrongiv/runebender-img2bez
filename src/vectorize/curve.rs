@@ -1191,6 +1191,7 @@ fn fit_single_cubic(
     let mut best = snapped;
     let mut selected_reason = None;
     let mut rejected_tangent_near_miss = false;
+    let mut best_rejected_tangent: Option<CubicCandidate> = None;
 
     let t0_candidate = if t0_override.is_some() {
         None
@@ -1237,18 +1238,11 @@ fn fit_single_cubic(
                 selected_reason = Some(reason);
             } else if diagonal_candidate_near_miss(snapped.err, candidate.err) {
                 rejected_tangent_near_miss = true;
-                if std::env::var("IMG2BEZ_DEBUG_FIT_CANDIDATES").is_ok() {
-                    eprintln!(
-                        "      near-miss rejected p0=({:.1},{:.1}) p3=({:.1},{:.1}) chord={:.1} snapped_err={:.2} candidate_err={:.2} gain={:.2}",
-                        p0.x,
-                        p0.y,
-                        p3.x,
-                        p3.y,
-                        chord,
-                        snapped.err,
-                        candidate.err,
-                        snapped.err - candidate.err,
-                    );
+                if best_rejected_tangent
+                    .map(|best_rejected| candidate.err < best_rejected.err)
+                    .unwrap_or(true)
+                {
+                    best_rejected_tangent = Some(candidate);
                 }
             }
         }
@@ -1298,6 +1292,25 @@ fn fit_single_cubic(
         None => {
             if rejected_tangent_near_miss {
                 diagnostics.rejected_tangent_near_misses = 1;
+                if std::env::var("IMG2BEZ_DEBUG_FIT_CANDIDATES").is_ok() {
+                    if let Some(candidate) = best_rejected_tangent {
+                        eprintln!(
+                            "      final near-miss rejected p0=({:.1},{:.1}) p3=({:.1},{:.1}) chord={:.1} snapped_err={:.2} candidate_err={:.2} gain={:.2} u0=({:.3},{:.3}) u1=({:.3},{:.3})",
+                            p0.x,
+                            p0.y,
+                            p3.x,
+                            p3.y,
+                            chord,
+                            snapped.err,
+                            candidate.err,
+                            snapped.err - candidate.err,
+                            candidate.u0.x,
+                            candidate.u0.y,
+                            candidate.u1.x,
+                            candidate.u1.y,
+                        );
+                    }
+                }
             }
         }
     }
