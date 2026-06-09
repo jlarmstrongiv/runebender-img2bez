@@ -102,6 +102,9 @@ pub struct TraceDiagnostics {
     pub clean_tangent_overrides: usize,
     /// Number of tangent snaps overridden by the visible corner-join rule.
     pub visible_tangent_overrides: usize,
+    /// Number of curve sections where a better diagonal tangent candidate was
+    /// rejected by the current tangent policy.
+    pub rejected_tangent_near_misses: usize,
     /// Number of contours whose final bezier outline diverged too far from the
     /// traced source outline.
     pub final_outline_divergences: usize,
@@ -114,6 +117,7 @@ impl TraceDiagnostics {
         self.strong_tangent_overrides += other.strong_tangent_overrides;
         self.clean_tangent_overrides += other.clean_tangent_overrides;
         self.visible_tangent_overrides += other.visible_tangent_overrides;
+        self.rejected_tangent_near_misses += other.rejected_tangent_near_misses;
         self.final_outline_divergences += other.final_outline_divergences;
     }
 }
@@ -259,12 +263,13 @@ fn trace_thresholded(
     let (on, off) = count_points(&paths);
     if config.verbose {
         eprintln!(
-            "  Validate    extrema_fixed={} divergence_splits={} tangent_overrides={}/{}/{} final_divergences={}",
+            "  Validate    extrema_fixed={} divergence_splits={} tangent_overrides={}/{}/{} tangent_rejects={} final_divergences={}",
             diagnostics.missed_extrema_fixed,
             diagnostics.high_deviation_splits,
             diagnostics.strong_tangent_overrides,
             diagnostics.clean_tangent_overrides,
             diagnostics.visible_tangent_overrides,
+            diagnostics.rejected_tangent_near_misses,
             diagnostics.final_outline_divergences,
         );
         let elapsed = t_start

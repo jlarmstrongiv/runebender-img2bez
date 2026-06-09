@@ -155,6 +155,11 @@ const DIAGONAL_TANGENT_VISIBLE_GAIN: f64 = 2.0;
 const DIAGONAL_TANGENT_VISIBLE_MAX_ERR: f64 = 5.0;
 const DIAGONAL_TANGENT_VISIBLE_MIN_CHORD: f64 = 220.0;
 
+/// Diagnostic-only threshold for cases where the raster fit prefers a
+/// diagonal handle, but the current tangent policy still keeps H/V.
+const DIAGONAL_TANGENT_NEAR_MISS_GAIN: f64 = 2.0;
+const DIAGONAL_TANGENT_NEAR_MISS_MAX_ERR: f64 = 8.0;
+
 /// Minimum handle length, as a fraction of chord, for artificial validation
 /// split points that are supposed to preserve smooth continuity. Without this,
 /// a child cubic can satisfy tangent direction with an almost-zero handle,
@@ -1185,6 +1190,7 @@ fn fit_single_cubic(
     );
     let mut best = snapped;
     let mut selected_reason = None;
+    let mut rejected_tangent_near_miss = false;
 
     let t0_candidate = if t0_override.is_some() {
         None
@@ -1229,6 +1235,21 @@ fn fit_single_cubic(
             ) {
                 best = candidate;
                 selected_reason = Some(reason);
+            } else if diagonal_candidate_near_miss(snapped.err, candidate.err) {
+                rejected_tangent_near_miss = true;
+                if std::env::var("IMG2BEZ_DEBUG_FIT_CANDIDATES").is_ok() {
+                    eprintln!(
+                        "      near-miss rejected p0=({:.1},{:.1}) p3=({:.1},{:.1}) chord={:.1} snapped_err={:.2} candidate_err={:.2} gain={:.2}",
+                        p0.x,
+                        p0.y,
+                        p3.x,
+                        p3.y,
+                        chord,
+                        snapped.err,
+                        candidate.err,
+                        snapped.err - candidate.err,
+                    );
+                }
             }
         }
     }
@@ -1274,7 +1295,11 @@ fn fit_single_cubic(
         Some(DiagonalCandidateReason::Strong) => diagnostics.strong_tangent_overrides = 1,
         Some(DiagonalCandidateReason::Clean) => diagnostics.clean_tangent_overrides = 1,
         Some(DiagonalCandidateReason::Visible) => diagnostics.visible_tangent_overrides = 1,
-        None => {}
+        None => {
+            if rejected_tangent_near_miss {
+                diagnostics.rejected_tangent_near_misses = 1;
+            }
+        }
     }
     (path, diagnostics)
 }
@@ -1433,6 +1458,11 @@ fn diagonal_candidate_reason(
     }
 
     None
+}
+
+fn diagonal_candidate_near_miss(snapped_err: f64, candidate_err: f64) -> bool {
+    snapped_err - candidate_err >= DIAGONAL_TANGENT_NEAR_MISS_GAIN
+        && candidate_err <= DIAGONAL_TANGENT_NEAR_MISS_MAX_ERR
 }
 
 fn same_tangent(a: Point, b: Point) -> bool {
@@ -2602,6 +2632,14 @@ mod tests {
             Some(DiagonalCandidateReason::Visible)
         );
         assert_eq!(diagonal_candidate_reason(7.09, 4.54, 231.8, false), None);
+    }
+
+    #[test]
+    fn rejected_diagonal_near_miss_is_diagnostic_only() {
+        assert_eq!(diagonal_candidate_reason(5.9, 3.4, 140.0, false), None);
+        assert!(diagonal_candidate_near_miss(5.9, 3.4));
+        assert!(!diagonal_candidate_near_miss(5.9, 5.0));
+        assert!(!diagonal_candidate_near_miss(12.0, 9.0));
     }
 
     #[test]
