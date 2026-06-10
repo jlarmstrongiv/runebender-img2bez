@@ -6,7 +6,7 @@ img2bez includes a `--reference` flag that compares traced output against a hand
 
 ```bash
 img2bez --input glyph.png \
-  --output test.ufo \
+  --output MyFont.ufo \
   --name a \
   --unicode 0061 \
   --target-height 735 \
@@ -17,7 +17,7 @@ img2bez --input glyph.png \
   --reference path/to/reference.glif
 ```
 
-The output UFO must already exist. The repo includes `test.ufo` with empty A–Z glyphs.
+The output UFO must already exist.
 
 **Scale calibration is critical.** The `--target-height` must be calibrated so the traced output matches the reference glyph size. If the Scale metric shows a ratio far from 1.0x, adjust `--target-height` first — this is the single most impactful parameter.
 

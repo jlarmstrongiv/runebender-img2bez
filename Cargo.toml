@@ -13,8 +13,6 @@ categories = ["graphics", "rendering::data-formats"]
 exclude = [
     "autoresearch/",
     "docs/",
-    "test.ufo/",
-    "test.sh",
     "render-specimen.sh",
     ".github/",
 ]

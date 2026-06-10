@@ -33,20 +33,9 @@ if [ ! -d "$SCRIPT_DIR/reference.ufo" ]; then
     echo "  1. Symlink your own UFO:"
     echo "       ln -s /path/to/your/handdrawn.ufo $SCRIPT_DIR/reference.ufo"
     echo ""
-    echo "  2. Use the existing test.ufo (traced glyphs, not hand-drawn):"
-    echo "       ln -s $REPO_DIR/test.ufo $SCRIPT_DIR/reference.ufo"
-    echo "       # Note: test.ufo glyphs were produced by img2bez, so baseline"
-    echo "       # IoU will already be high. Better for testing the harness."
+    echo "  2. Use a public open-source font (e.g. Recursive, Source Serif, etc.)"
     echo ""
-    echo "  3. Use a public open-source font (e.g. Recursive, Source Serif, etc.)"
-    echo ""
-    read -p "Symlink test.ufo as a starting point? [y/N] " yn
-    if [[ "$yn" =~ ^[Yy]$ ]]; then
-        ln -s "$REPO_DIR/test.ufo" "$SCRIPT_DIR/reference.ufo"
-        echo "  Linked test.ufo → autoresearch/reference.ufo"
-    else
-        echo "  Skipped. Set up reference.ufo before running experiments."
-    fi
+    echo "  Set up reference.ufo before running experiments."
     echo ""
 fi
 
