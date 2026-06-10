@@ -58,6 +58,18 @@ const CORNER_CONCENTRATION: f64 = 0.55;
 const STRAIGHT_DEV_FLOOR: f64 = 0.15;
 const STRAIGHT_DEV_SLOPE: f64 = 0.005;
 
+/// Deviation floor for runs that start next to a corner. Terminal and
+/// serif flats between corners often carry a few tenths of a pixel of
+/// render sag that would break the strict floor mid-flat, leaving the
+/// fragments too short to qualify — and the sag then masquerades as an
+/// extremum. The locally flat extremum of a round shape (the case the
+/// strict floor protects against) has no corners nearby.
+const CORNER_FLAT_DEV_FLOOR: f64 = 0.45;
+
+/// How far (samples) an accepted run's ends may extend with the relaxed
+/// floor, absorbing the corner-rounding tail its growth stuttered over.
+const RUN_EXTEND_MAX_SAMPLES: usize = 20;
+
 /// Minimum chord for a free-standing straight run, and the (smaller)
 /// minimum for runs that end at corners (serif/terminal flats).
 const STRAIGHT_MIN_CHORD: f64 = 30.0;
@@ -95,6 +107,9 @@ const INFLECTION_REACH: usize = 60;
 /// Inflection points are optional structure: keep them clear of other
 /// splits by this many samples.
 const INFLECTION_STANDOFF: usize = 12;
+/// Reach scans for inflection evidence stay this many samples away from
+/// the piece boundaries (corner-rounding curvature is not evidence).
+const INFLECTION_BOUNDARY_MARGIN: usize = 12;
 /// Curvature smoothing sigma (samples) for inflection detection.
 const CURVATURE_SIGMA: f64 = 3.0;
 
@@ -112,14 +127,26 @@ const FREE_DIR_AXIS_SNAP_DEG: f64 = 15.0;
 
 /// A curve between two lines shorter than this chord (px) is a
 /// rasterization-rounded corner; reconstruct the sharp corner if the
-/// line intersection lies within CORNER_SLIVER_MAX_REACH of it.
-const CORNER_SLIVER_MAX_CHORD: f64 = 12.0;
+/// line intersection lies within CORNER_SLIVER_MAX_REACH of the curve.
+/// Obtuse junctions (a Z or x diagonal meeting a vertical) round over
+/// arcs approaching 30px, but their intersection stays close — the
+/// reach guard is what protects genuinely curved joins.
+const CORNER_SLIVER_MAX_CHORD: f64 = 32.0;
 const CORNER_SLIVER_MAX_REACH: f64 = 15.0;
 
-/// A corner-to-corner section up to this many samples with chord
-/// deviation below CHAMFER_MAX_DEVIATION is a chamfer line.
-const CHAMFER_MAX_SAMPLES: usize = 16;
-const CHAMFER_MAX_DEVIATION: f64 = 1.2;
+/// Cubics with chords up to this length (px) get their handle lengths
+/// clamped to SHORT_CUBIC_MAX_HANDLE of the chord.
+const SHORT_CUBIC_MAX_CHORD: f64 = 15.0;
+const SHORT_CUBIC_MAX_HANDLE: f64 = 0.45;
+
+/// A section up to this many samples whose chord deviation stays below
+/// SHORT_STRAIGHT_MAX_DEVIATION is emitted as a line regardless of its
+/// end kinds: chamfers (corner-corner) but also the short straights
+/// below bowl extrema and at stem crotches (extremum/tangent-bounded).
+/// Fitting a cubic to a near-degenerate straight this short produces
+/// junk handles; references draw them as lines.
+const SHORT_STRAIGHT_MAX_SAMPLES: usize = 16;
+const SHORT_STRAIGHT_MAX_DEVIATION: f64 = 1.2;
 
 // ── Structure types ──────────────────────────────────────────────────
 
@@ -283,10 +310,80 @@ pub fn trace_contour(contour: &SubpixelContour, accuracy: f64) -> BezPath {
     }
 
     let fitted = fit_sections(&sm, &splits, &line_sections, n, accuracy);
+    let fitted = merge_collinear_lines(fitted);
     let fitted = collapse_corner_slivers(fitted);
+    let fitted = tame_short_cubic_handles(fitted);
     let fitted = smooth_joins(fitted);
     let fitted = harmonize(fitted);
     assemble(&fitted)
+}
+
+/// Clamp handle lengths on very short cubics (crotch fillets, corner
+/// rounds). Least-squares fitting on a dozen samples can return handles
+/// most of the chord long, overshooting the endpoints into a visible
+/// micro-bump; a clean fillet's handles stay near a third of the chord.
+fn tame_short_cubic_handles(mut c: FittedContour) -> FittedContour {
+    for (i, seg) in c.segs.iter_mut().enumerate() {
+        if c.is_line[i] {
+            continue;
+        }
+        let chord = (seg[3] - seg[0]).hypot();
+        if chord > SHORT_CUBIC_MAX_CHORD {
+            continue;
+        }
+        let max_len = chord * SHORT_CUBIC_MAX_HANDLE;
+        let h1 = seg[1] - seg[0];
+        if h1.hypot() > max_len {
+            seg[1] = seg[0] + h1 * (max_len / h1.hypot());
+        }
+        let h2 = seg[2] - seg[3];
+        if h2.hypot() > max_len {
+            seg[2] = seg[3] + h2 * (max_len / h2.hypot());
+        }
+    }
+    c
+}
+
+/// Merge adjacent line segments whose shared joint is not a corner and
+/// barely deviates from the merged chord. A sub-pixel bump mid-flat can
+/// stop straight-run growth, leaving one flat as two lines with a stray
+/// joint between them; the source design has a single line there.
+fn merge_collinear_lines(mut c: FittedContour) -> FittedContour {
+    loop {
+        let n = c.segs.len();
+        if n < 3 {
+            return c;
+        }
+        let mut merge_at: Option<usize> = None;
+        for i in 0..n {
+            let p = (i + n - 1) % n;
+            if !c.is_line[p] || !c.is_line[i] || c.joint_kind[i] == SplitKind::Corner {
+                continue;
+            }
+            let a = c.segs[p][0];
+            let joint = c.segs[i][0];
+            let b = c.segs[i][3];
+            let chord = b - a;
+            let len = chord.hypot();
+            if len < 1e-9 {
+                continue;
+            }
+            let dev = (chord.cross(joint - a) / len).abs();
+            if dev <= SHORT_STRAIGHT_MAX_DEVIATION {
+                merge_at = Some(i);
+                break;
+            }
+        }
+        let Some(i) = merge_at else {
+            return c;
+        };
+        let p = (i + c.segs.len() - 1) % c.segs.len();
+        let merged = line_seg(c.segs[p][0], c.segs[i][3]);
+        c.segs[p] = merged;
+        c.segs.remove(i);
+        c.is_line.remove(i);
+        c.joint_kind.remove(i);
+    }
 }
 
 /// Replace a tiny curve squeezed between two lines with their sharp
@@ -498,17 +595,39 @@ fn detect_straight_runs(
             })
             .unwrap_or(0)
     });
+    let on_corner_rounding = |idx: usize| -> bool {
+        corners.iter().any(|&c| {
+            let d = (idx + n - c) % n;
+            d.min(n - d) <= 3
+        })
+    };
     let mut i = origin;
     let mut consumed = 0usize;
     while consumed < n {
+        // Never start growth inside a corner's rounding zone: with the
+        // relaxed corner floor, a run seeded on the rounded vertex can
+        // wander diagonally across the corner, fail, and its failure jump
+        // then skips past where a clean run could begin.
+        if on_corner_rounding(i % n) {
+            i += 1;
+            consumed += 1;
+            continue;
+        }
         // Grow the run [i, j] while it stays straight under the linear
-        // deviation envelope.
+        // deviation envelope. Corner-adjacent starts get the looser
+        // floor: terminal flats between corners may sag a few tenths of
+        // a pixel mid-flat.
+        let floor = if near_corner(i % n) {
+            CORNER_FLAT_DEV_FLOOR
+        } else {
+            STRAIGHT_DEV_FLOOR
+        };
         let mut j = i + 1;
         let mut buf: Vec<(f64, f64)> = vec![sm[i % n], sm[(i + 1) % n]];
         while j - i < n - 1 {
             buf.push(sm[(j + 1) % n]);
             let chord = dist(buf[0], buf[buf.len() - 1]);
-            let allowed = STRAIGHT_DEV_FLOOR.max(chord * STRAIGHT_DEV_SLOPE);
+            let allowed = floor.max(chord * STRAIGHT_DEV_SLOPE);
             if chord_deviation(&buf) > allowed {
                 buf.pop();
                 break;
@@ -524,7 +643,61 @@ fn detect_straight_runs(
                 STRAIGHT_MIN_CHORD
             };
             if chord >= min_chord {
-                runs.push((i % n, j % n));
+                // The run is confirmed straight: extend both ends with
+                // the relaxed floor. Growth may have started well past a
+                // corner's rounding tail (strict floor + sub-pixel sag
+                // produce a stutter of failed starts there), leaving a
+                // gap that would otherwise become a degenerate collinear
+                // cubic between the corner and the line.
+                let relaxed_ok = |buf: &[(f64, f64)]| -> bool {
+                    let c = dist(buf[0], buf[buf.len() - 1]);
+                    chord_deviation(buf) <= CORNER_FLAT_DEV_FLOOR.max(c * STRAIGHT_DEV_SLOPE)
+                };
+                let mut start = i as i64;
+                let mut ext: Vec<(f64, f64)> = buf.clone();
+                while (i as i64) - start < RUN_EXTEND_MAX_SAMPLES as i64
+                    && (j as i64) - start < n as i64 - 1
+                {
+                    let prev = (start - 1).rem_euclid(n as i64) as usize;
+                    let mut candidate = vec![sm[prev]];
+                    candidate.extend_from_slice(&ext);
+                    if !relaxed_ok(&candidate) {
+                        break;
+                    }
+                    ext = candidate;
+                    start -= 1;
+                }
+                let mut end = j as i64;
+                while end - (j as i64) < RUN_EXTEND_MAX_SAMPLES as i64
+                    && end - start < n as i64 - 1
+                {
+                    let next = (end + 1).rem_euclid(n as i64) as usize;
+                    let mut candidate = ext.clone();
+                    candidate.push(sm[next]);
+                    if !relaxed_ok(&candidate) {
+                        break;
+                    }
+                    ext = candidate;
+                    end += 1;
+                }
+                // Keep an extension only when it actually reaches a
+                // corner (its purpose is bridging the rounding tail to
+                // the corner the run belongs to); otherwise it would
+                // creep into gentle curves and drag the tangent point
+                // off its true position.
+                let start_idx = start.rem_euclid(n as i64) as usize;
+                let end_idx = end.rem_euclid(n as i64) as usize;
+                let final_start = if start_idx != i % n && near_corner(start_idx) {
+                    start_idx
+                } else {
+                    i % n
+                };
+                let final_end = if end_idx != j % n && near_corner(end_idx) {
+                    end_idx
+                } else {
+                    j % n
+                };
+                runs.push((final_start, final_end));
             }
         }
         consumed += (j - i).max(1);
@@ -664,17 +837,26 @@ fn find_inflections(turns: &[f64], start: usize, len: usize, n: usize) -> Vec<Sp
         })
         .collect();
     let threshold = SAMPLE_SPACING / INFLECTION_MAX_RADIUS;
+    // Keep the reach scans away from the piece ends: the corner-rounding
+    // tails there carry curvature that would satisfy the reach test for a
+    // crossing that has no genuine curve behind it (e.g. the nearly
+    // straight bowed diagonal of a 7).
+    let interior_lo = INFLECTION_BOUNDARY_MARGIN.min(len / 4);
+    let interior_hi = len.saturating_sub(INFLECTION_BOUNDARY_MARGIN.min(len / 4));
     let mut out = Vec::new();
     let mut k = SPLIT_SNAP_SAMPLES;
     while k + 1 + SPLIT_SNAP_SAMPLES < len {
         if kappa[k] * kappa[k + 1] < 0.0 {
-            let reach_back = kappa[k.saturating_sub(INFLECTION_REACH)..=k]
-                .iter()
-                .any(|&v| v.abs() >= threshold && v.signum() == kappa[k].signum());
-            let fwd_end = (k + 1 + INFLECTION_REACH).min(len - 1);
-            let reach_fwd = kappa[k + 1..=fwd_end]
-                .iter()
-                .any(|&v| v.abs() >= threshold && v.signum() == kappa[k + 1].signum());
+            let back_start = k.saturating_sub(INFLECTION_REACH).max(interior_lo);
+            let reach_back = back_start <= k
+                && kappa[back_start..=k]
+                    .iter()
+                    .any(|&v| v.abs() >= threshold && v.signum() == kappa[k].signum());
+            let fwd_end = (k + 1 + INFLECTION_REACH).min(len - 1).min(interior_hi);
+            let reach_fwd = k + 1 <= fwd_end
+                && kappa[k + 1..=fwd_end]
+                    .iter()
+                    .any(|&v| v.abs() >= threshold && v.signum() == kappa[k + 1].signum());
             if reach_back && reach_fwd {
                 out.push(Split {
                     idx: (start + k) % n,
@@ -697,7 +879,7 @@ fn fit_split_at_inflection(
     u0: Vec2,
     u1: Vec2,
     tol: f64,
-) -> Option<[[Point; 4]; 2]> {
+) -> Option<([[Point; 4]; 2], [bool; 2])> {
     let n = samples.len();
     if n < 24 {
         return None;
@@ -733,10 +915,33 @@ fn fit_split_at_inflection(
     // Free tangent at the split, shared by both halves for G1.
     let w = 6.min(k).min(n - 1 - k);
     let dir = (samples[k + w] - samples[k - w]).normalize();
+
+    // A flank too short for a meaningful cubic (the near-straight descent
+    // from a crotch corner whose curvature flips right away) becomes a
+    // LINE, and the long piece's tangent is constrained to it — the
+    // corner + short line + curve structure a designer draws there.
+    let min_piece = 18usize;
+    if k < min_piece && chord_deviation_pts(&samples[..=k]) <= SHORT_STRAIGHT_MAX_DEVIATION {
+        let line_dir = (samples[k] - samples[0]).normalize();
+        let (right_seg, right_err) = constrained_cubic_fit(&samples[k..], line_dir, u1);
+        if right_err <= tol {
+            return Some(([line_seg(samples[0], samples[k]), right_seg], [true, false]));
+        }
+    }
+    if n - 1 - k < min_piece
+        && chord_deviation_pts(&samples[k..]) <= SHORT_STRAIGHT_MAX_DEVIATION
+    {
+        let line_dir = (samples[n - 1] - samples[k]).normalize();
+        let (left_seg, left_err) = constrained_cubic_fit(&samples[..=k], u0, -line_dir);
+        if left_err <= tol {
+            return Some(([left_seg, line_seg(samples[k], samples[n - 1])], [false, true]));
+        }
+    }
+
     let (left_seg, left_err) = constrained_cubic_fit(&samples[..=k], u0, -dir);
     let (right_seg, right_err) = constrained_cubic_fit(&samples[k..], dir, u1);
     if left_err.max(right_err) <= tol {
-        Some([left_seg, right_seg])
+        Some(([left_seg, right_seg], [false, false]))
     } else {
         None
     }
@@ -1025,15 +1230,13 @@ fn fit_sections(
         let line = line_sections
             .iter()
             .any(|&(ra, rb)| ra == a.idx && rb == b.idx);
-        // A short, straight corner-to-corner section is a chamfer line.
-        // Straight-run detection cannot see these: the corner-rounding
-        // zones at both ends leave no clean interior samples to grow
-        // a run from.
-        let chamfer = a.kind == SplitKind::Corner
-            && b.kind == SplitKind::Corner
-            && samples.len() <= CHAMFER_MAX_SAMPLES
-            && chord_deviation_pts(&samples) <= CHAMFER_MAX_DEVIATION;
-        if line || chamfer || samples.len() < 3 {
+        // Short straight sections (chamfers, the straights below bowl
+        // extrema, crotch flats) are lines. Straight-run detection cannot
+        // see these: the rounding zones at both ends leave no clean
+        // interior samples to grow a run from.
+        let short_straight = samples.len() <= SHORT_STRAIGHT_MAX_SAMPLES
+            && chord_deviation_pts(&samples) <= SHORT_STRAIGHT_MAX_DEVIATION;
+        if line || short_straight || samples.len() < 3 {
             segs.push(line_seg(samples[0], samples[samples.len() - 1]));
             is_line.push(true);
             joint_kind.push(a.kind);
@@ -1050,14 +1253,16 @@ fn fit_sections(
                 segs.push(single);
                 is_line.push(false);
                 joint_kind.push(a.kind);
-            } else if let Some(pair) = fit_split_at_inflection(&samples, u0, u1, tol) {
+            } else if let Some((pair, pair_lines)) = fit_split_at_inflection(&samples, u0, u1, tol)
+            {
                 // The section spans a curvature-sign change (e.g. a bowl
                 // flowing into a leg crotch) that single-cubic fitting
                 // can't bridge: split at the inflection like a designer
-                // would and fit each half with constrained tangents.
+                // would and fit each half with constrained tangents. A
+                // flank too short for its own cubic becomes a line.
                 for (k, seg) in pair.iter().enumerate() {
                     segs.push(*seg);
-                    is_line.push(false);
+                    is_line.push(pair_lines[k]);
                     joint_kind.push(if k == 0 { a.kind } else { SplitKind::Inflection });
                 }
             } else {

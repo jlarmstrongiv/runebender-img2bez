@@ -254,7 +254,11 @@ fn has_antialiased_boundary(img: &image::GrayImage, threshold: u8) -> bool {
             }
         }
     }
-    edges > 0 && aa_edges as f64 / edges as f64 >= 0.3
+    // Rectilinear glyphs (f, l, E, H...) legitimately have no gradient on
+    // their crisp axis-aligned edges — only curves and diagonals carry AA.
+    // A genuinely aliased/1-bit source has essentially none anywhere, so
+    // the cutoff sits just above zero.
+    edges > 0 && aa_edges as f64 / edges as f64 >= 0.05
 }
 
 /// Trace image bytes and serialize the result as UFO GLIF XML.

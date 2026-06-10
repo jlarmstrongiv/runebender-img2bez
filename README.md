@@ -6,6 +6,12 @@ Designed for agentic AI type design pipelines — takes scanned or rendered lett
 
 Built on the [Linebender](https://linebender.org) ecosystem: [kurbo](https://crates.io/crates/kurbo) for bezier curve math and optimal curve fitting via [`fit_to_bezpath_opt`](https://docs.rs/kurbo/latest/kurbo/fn.fit_to_bezpath_opt.html), and [norad](https://crates.io/crates/norad) for UFO reading/writing.
 
+![Autoresearch specimen for "a": the reference outline structure, rendered preview, and debug overlay (top row) next to the traced output (bottom row)](docs/images/specimen_stress_a.png)
+
+*An autoresearch specimen: the reference outlines (top row) against the traced
+output (bottom row), with point structure, rendered previews, and overlay
+diffs. Generated with `./render-specimen.sh --text a`.*
+
 ## Installation
 
 ```bash
@@ -164,30 +170,56 @@ reference points). Updated 2026-06-09.
 |-------|-------|-------------------------------|--------------------|
 | o | 1.000 | 8c+0l vs 8c+0l | 8/8 |
 | O | 1.000 | 8c+0l vs 8c+0l | 8/8 |
+| w | 0.993 | 1c+27l vs 0c+28l | 28/28 |
 | v | 0.984 | 0c+15l vs 0c+16l | 16/16 |
-| e | 0.964 | 9c+9l vs 8c+10l | 17/18 |
+| q | 0.975 | 8c+11l vs 8c+11l | 19/19 |
+| a | 0.968 | 13c+14l vs 12c+15l | 26/27 |
 | c | 0.963 | 8c+8l vs 8c+8l | 16/16 |
+| e | 0.954 | 8c+9l vs 8c+10l | 17/18 |
 | g | 0.950 | 12c+11l vs 12c+12l | 23/24 |
 | G | 0.950 | 11c+15l vs 8c+18l | 26/26 |
-| 3 | 0.950 | 15c+11l vs 12c+14l | 26/26 |
-| a | 0.944 | 16c+12l vs 12c+15l | 26/27 |
-| w | 0.940 | 5c+25l vs 0c+28l | 27/28 |
-| b | 0.939 | 10c+9l vs 8c+11l | 19/19 |
+| 3 | 0.946 | 14c+12l vs 12c+14l | 25/26 |
+| s | 0.943 | 13c+10l vs 12c+10l | 19/22 |
 | d | 0.939 | 10c+9l vs 8c+11l | 19/19 |
+| p | 0.939 | 10c+9l vs 8c+11l | 19/19 |
+| u | 0.936 | 5c+14l vs 4c+15l | 18/19 |
 | R | 0.933 | 8c+19l vs 6c+20l | 24/26 |
-| u | 0.932 | 6c+13l vs 4c+15l | 18/19 |
-| s | 0.918 | 16c+7l vs 12c+10l | 19/22 |
-| q | 0.917 | 11c+11l vs 8c+11l | 19/19 |
+| b | 0.925 | 11c+9l vs 8c+11l | 19/19 |
 | B | 0.915 | 10c+15l vs 8c+16l | 21/24 |
 | 0 | 0.915 | 8c+1l vs 8c+0l | 7/8 |
-| p | 0.911 | 13c+8l vs 8c+11l | 19/19 |
-| Q | 0.910 | 14c+10l vs 10c+14l | 24/24 |
-| 8 | 0.910 | 20c+0l vs 16c+2l | 18/18 |
+| Q | 0.913 | 13c+11l vs 10c+14l | 24/24 |
+| C | 0.908 | 10c+8l vs 8c+8l | 16/16 |
 | n | 0.906 | 5c+15l vs 4c+15l | 15/19 |
+| 8 | 0.905 | 20c+0l vs 16c+2l | 18/18 |
 | m | 0.891 | 12c+18l vs 8c+21l | 26/29 |
-| C | 0.877 | 12c+6l vs 8c+8l | 16/16 |
 
-Mean over the core a/c/e/g/s/v/R/B/n/o sweep: **0.948** (legacy
+### Full basic Latin sweep
+
+All of a–z, A–Z, 0–9 traced individually against the reference UFO
+(2026-06-09). Mean **0.955**, 10 glyphs at a perfect 1.000; 61/62 pass
+the stress gate ("2" is a marginal point-count fail).
+
+| Glyph | Score | Glyph | Score | Glyph | Score | Glyph | Score |
+|-------|-------|-------|-------|-------|-------|-------|-------|
+| 1 | 1.000 | J | 0.982 | Z | 0.950 | R | 0.933 |
+| E | 1.000 | t | 0.982 | g | 0.950 | n | 0.932 |
+| F | 1.000 | w | 0.982 | 9 | 0.949 | Q | 0.927 |
+| H | 1.000 | 4 | 0.981 | 3 | 0.946 | N | 0.925 |
+| I | 1.000 | x | 0.981 | D | 0.946 | 0 | 0.915 |
+| L | 1.000 | q | 0.975 | 6 | 0.944 | B | 0.915 |
+| O | 1.000 | z | 0.972 | s | 0.943 | r | 0.912 |
+| T | 1.000 | M | 0.971 | G | 0.942 | C | 0.908 |
+| i | 1.000 | a | 0.968 | p | 0.941 | 8 | 0.905 |
+| o | 1.000 | K | 0.967 | b | 0.939 | m | 0.891 |
+| A | 0.990 | k | 0.967 | d | 0.939 | S | 0.884 |
+| j | 0.987 | c | 0.963 | U | 0.937 | 7 | 0.852 |
+| P | 0.986 | X | 0.958 | h | 0.936 | y | 0.841 |
+| V | 0.984 | Y | 0.958 | u | 0.936 |  |  |
+| f | 0.984 | W | 0.955 | 5 | 0.934 |  |  |
+| v | 0.984 | e | 0.954 | l | 0.934 |  |  |
+
+
+Mean over the core a/c/e/g/s/v/R/B/n/o sweep: **0.952** (legacy
 pipeline: 0.878). Regenerate any row with:
 
 ```bash
