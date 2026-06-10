@@ -25,14 +25,15 @@ pub fn fix_directions(paths: &[BezPath]) -> Vec<BezPath> {
         .iter()
         .enumerate()
         .map(|(i, path)| {
-            // Use the centroid as the test point — it's reliably inside
-            // the contour, unlike the first point which may sit on a
-            // shared boundary (e.g. O counter extremum = O outer extremum).
-            let test_point = centroid(&polygons[i]);
-
-            // Count how many OTHER contours contain this point.
+            // Count how many OTHER contours contain this one. Traced
+            // contours never cross, so contour i is inside contour j iff
+            // its vertices are inside polygon j; a majority vote tolerates
+            // individual vertices that sit on a shared boundary (e.g. O
+            // counter extremum = O outer extremum). The centroid is NOT a
+            // safe test point: for ring shapes the outer contour's
+            // centroid falls inside the counter, misclassifying both.
             let depth = (0..paths.len())
-                .filter(|&j| j != i && point_in_polygon(test_point, &polygons[j]))
+                .filter(|&j| j != i && polygon_contains_majority(&polygons[i], &polygons[j]))
                 .count();
 
             // Even depth = outer (CCW, area > 0), odd depth = hole (CW, area < 0).
@@ -114,15 +115,20 @@ fn flatten_to_polygon(path: &BezPath, tolerance: f64) -> Vec<Point> {
     points
 }
 
-/// Centroid (mean of all points) of a polygon.
-fn centroid(points: &[Point]) -> Point {
-    if points.is_empty() {
-        return Point::ZERO;
+/// True if more than half of `inner`'s vertices lie inside `outer`.
+///
+/// Valid containment test for non-crossing contours: either (nearly) all
+/// of `inner` is inside `outer` or none of it is, so the majority vote
+/// only has to absorb vertices that sit exactly on a shared boundary.
+fn polygon_contains_majority(inner: &[Point], outer: &[Point]) -> bool {
+    if inner.is_empty() {
+        return false;
     }
-    let n = points.len() as f64;
-    let sum_x: f64 = points.iter().map(|p| p.x).sum();
-    let sum_y: f64 = points.iter().map(|p| p.y).sum();
-    Point::new(sum_x / n, sum_y / n)
+    let inside = inner
+        .iter()
+        .filter(|&&p| point_in_polygon(p, outer))
+        .count();
+    inside * 2 > inner.len()
 }
 
 /// Ray-casting point-in-polygon test.

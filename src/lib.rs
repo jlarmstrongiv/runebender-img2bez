@@ -26,6 +26,7 @@
 //! | `IMG2BEZ_DEBUG_POLYGON`       | Output polygon as straight lines (no curves)    |
 //! | `IMG2BEZ_DEBUG_SPLITS`        | Print split-point analysis per contour           |
 //! | `IMG2BEZ_DEBUG_FIT`           | Print per-section curve fitting details          |
+//! | `IMG2BEZ_DEBUG_TYPEFIT`       | Print sub-pixel pipeline splits and fit errors   |
 //! | `IMG2BEZ_DEBUG_NO_CLEANUP`    | Skip all post-processing (direction/snap/chamfer)|
 //! | `IMG2BEZ_DEBUG_PIXELDIFF`     | Save 1:1 pixel diff image                       |
 
@@ -138,9 +139,9 @@ impl TraceDiagnostics {
 pub fn trace(image_path: &Path, config: &TracingConfig) -> Result<TraceResult, TraceError> {
     let t_start = trace_timer_now();
 
-    // ── Load & threshold ──────────────────────────────────
-    let gray = bitmap::load_and_threshold(image_path, config)?;
-    trace_thresholded(gray, config, t_start)
+    // ── Load ──────────────────────────────────────────────
+    let raw = bitmap::load_luma(image_path)?;
+    trace_luma(raw, config, t_start)
 }
 
 /// Full pipeline: image bytes → font-ready bezier contours.
@@ -152,8 +153,108 @@ pub fn trace_image_bytes(
     config: &TracingConfig,
 ) -> Result<TraceResult, TraceError> {
     let t_start = trace_timer_now();
-    let gray = bitmap::load_bytes_and_threshold(image_bytes, config)?;
-    trace_thresholded(gray, config, t_start)
+    let raw = bitmap::load_luma_bytes(image_bytes)?;
+    trace_luma(raw, config, t_start)
+}
+
+/// Route a raw grayscale image through the sub-pixel pipeline (default)
+/// or the legacy binary pipeline (`legacy_fit`, `smooth_only`,
+/// `global_fit`, or 1-bit-style images with no anti-aliasing benefit
+/// still work through it).
+fn trace_luma(
+    raw: image::GrayImage,
+    config: &TracingConfig,
+    t_start: Option<Instant>,
+) -> Result<TraceResult, TraceError> {
+    // Nearest-neighbor upscaled sources quantize the anti-aliasing into
+    // uniform blocks; recover the true resolution before tracing.
+    let mut raw = raw;
+    while let Some(downscaled) = downscale_if_blocked(&raw) {
+        if config.verbose {
+            eprintln!(
+                "  Detect      uniform 2x2 blocks; downscaling to {}x{}",
+                downscaled.width(),
+                downscaled.height()
+            );
+        }
+        raw = downscaled;
+    }
+    let threshold = bitmap::resolve_threshold(&raw, config);
+    let use_legacy = config.legacy_fit
+        || config.smooth_only
+        || config.global_fit
+        || !has_antialiased_boundary(&raw, threshold);
+    if use_legacy {
+        let binary = bitmap::binarize(raw, threshold, config)?;
+        return trace_thresholded(binary, config, t_start);
+    }
+    trace_subpixel_pipeline(raw, threshold, config, t_start)
+}
+
+/// If the image is composed of uniform 2x2 pixel blocks (a nearest-
+/// neighbor 2x upscale), return the half-resolution original.
+fn downscale_if_blocked(img: &image::GrayImage) -> Option<image::GrayImage> {
+    let (w, h) = img.dimensions();
+    if w < 64 || h < 64 || w % 2 != 0 || h % 2 != 0 {
+        return None;
+    }
+    let mut uniform = 0u64;
+    let total = (w / 2) as u64 * (h / 2) as u64;
+    for by in 0..h / 2 {
+        for bx in 0..w / 2 {
+            let p = |dx: u32, dy: u32| img.get_pixel(bx * 2 + dx, by * 2 + dy).0[0] as i32;
+            let v = [p(0, 0), p(1, 0), p(0, 1), p(1, 1)];
+            let min = *v.iter().min().unwrap();
+            let max = *v.iter().max().unwrap();
+            if max - min <= 2 {
+                uniform += 1;
+            }
+        }
+    }
+    // A genuine nearest-neighbor upscale has EVERY block uniform — the
+    // uniform background of a normal render also yields a high fraction,
+    // so anything short of (almost) all blocks means real AA boundaries.
+    if uniform < total - total / 2000 {
+        return None;
+    }
+    Some(image::GrayImage::from_fn(w / 2, h / 2, |x, y| {
+        *img.get_pixel(x * 2, y * 2)
+    }))
+}
+
+/// True if the ink boundary carries anti-aliasing information (gradient
+/// pixels along the edge). The sub-pixel pipeline depends on it; aliased
+/// or 1-bit sources route to the legacy binary pipeline, whose staircase
+/// handling was built for them.
+fn has_antialiased_boundary(img: &image::GrayImage, threshold: u8) -> bool {
+    let (w, h) = img.dimensions();
+    if w < 3 || h < 3 {
+        return false;
+    }
+    let ink = |x: u32, y: u32| img.get_pixel(x, y).0[0] <= threshold;
+    let luma = |x: u32, y: u32| img.get_pixel(x, y).0[0];
+    // Intermediate band between the ink and background levels around the
+    // threshold; AA ramps put edge pixels here, aliased edges do not.
+    let mut edges = 0usize;
+    let mut aa_edges = 0usize;
+    for y in 0..h - 1 {
+        for x in 0..w - 1 {
+            let here = ink(x, y);
+            for (nx, ny) in [(x + 1, y), (x, y + 1)] {
+                if ink(nx, ny) != here {
+                    edges += 1;
+                    let (a, b) = (luma(x, y) as i32, luma(nx, ny) as i32);
+                    let t = threshold as i32;
+                    // Either side within ±45 of the threshold counts as a
+                    // gradient sample rather than a hard level.
+                    if (a - t).abs() <= 45 || (b - t).abs() <= 45 {
+                        aa_edges += 1;
+                    }
+                }
+            }
+        }
+    }
+    edges > 0 && aa_edges as f64 / edges as f64 >= 0.3
 }
 
 /// Trace image bytes and serialize the result as UFO GLIF XML.
@@ -174,18 +275,46 @@ fn trace_thresholded(
     config: &TracingConfig,
     t_start: Option<Instant>,
 ) -> Result<TraceResult, TraceError> {
-    let (w, h) = gray.dimensions();
-    let scale = config.target_height / h as f64;
-    let threshold_name = match config.threshold {
-        ThresholdMethod::Otsu => "Otsu".to_string(),
-        ThresholdMethod::Fixed(t) => format!("fixed {}", t),
-    };
-    if config.verbose {
-        eprintln!("  Load        {}x{} px, {} threshold", w, h, threshold_name);
-    }
-
-    // ── Vectorize ─────────────────────────────────────────
+    let dims = gray.dimensions();
+    log_load(dims, "binary", config);
     let (curves, diagnostics) = vectorize::trace_with_diagnostics(&gray, config);
+    finish_trace(curves, diagnostics, dims, config, t_start)
+}
+
+fn trace_subpixel_pipeline(
+    raw: image::GrayImage,
+    threshold: u8,
+    config: &TracingConfig,
+    t_start: Option<Instant>,
+) -> Result<TraceResult, TraceError> {
+    let dims = raw.dimensions();
+    log_load(dims, "sub-pixel iso", config);
+    let (curves, diagnostics) = vectorize::trace_subpixel(&raw, threshold, config);
+    finish_trace(curves, diagnostics, dims, config, t_start)
+}
+
+fn log_load(dims: (u32, u32), pipeline: &str, config: &TracingConfig) {
+    if config.verbose {
+        let threshold_name = match config.threshold {
+            ThresholdMethod::Otsu => "Otsu".to_string(),
+            ThresholdMethod::Fixed(t) => format!("fixed {}", t),
+        };
+        eprintln!(
+            "  Load        {}x{} px, {} threshold, {} pipeline",
+            dims.0, dims.1, threshold_name, pipeline
+        );
+    }
+}
+
+fn finish_trace(
+    curves: Vec<BezPath>,
+    diagnostics: TraceDiagnostics,
+    dims: (u32, u32),
+    config: &TracingConfig,
+    t_start: Option<Instant>,
+) -> Result<TraceResult, TraceError> {
+    let h = dims.1;
+    let scale = config.target_height / h as f64;
     if curves.is_empty() {
         return Err(TraceError::NoContours);
     }

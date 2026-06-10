@@ -6,45 +6,42 @@ use imageproc::contrast::otsu_level;
 use crate::config::{ThresholdMethod, TracingConfig};
 use crate::error::TraceError;
 
-/// Load an image and convert it to a binary (black/white) GrayImage.
-///
-/// Foreground (glyph) pixels are 255, background pixels are 0.
-pub fn load_and_threshold(path: &Path, config: &TracingConfig) -> Result<GrayImage, TraceError> {
-    let img = ImageReader::open(path)
+/// Load an image as raw (un-thresholded) grayscale.
+pub fn load_luma(path: &Path) -> Result<GrayImage, TraceError> {
+    Ok(ImageReader::open(path)
         .map_err(|e| TraceError::ImageLoad(e.to_string()))?
         .decode()
         .map_err(|e| TraceError::ImageLoad(e.to_string()))?
-        .into_luma8();
-
-    threshold_luma(img, config)
+        .into_luma8())
 }
 
-/// Decode an image from memory and convert it to a binary GrayImage.
-///
-/// This is the browser/WASM-friendly entry point used by host applications
-/// that already have the image bytes in memory.
-pub fn load_bytes_and_threshold(
-    bytes: &[u8],
-    config: &TracingConfig,
-) -> Result<GrayImage, TraceError> {
-    let img = image::load_from_memory(bytes)
+/// Decode an image from memory as raw (un-thresholded) grayscale.
+pub fn load_luma_bytes(bytes: &[u8]) -> Result<GrayImage, TraceError> {
+    Ok(image::load_from_memory(bytes)
         .map_err(|e| TraceError::ImageLoad(e.to_string()))?
-        .into_luma8();
-
-    threshold_luma(img, config)
+        .into_luma8())
 }
 
-fn threshold_luma(img: GrayImage, config: &TracingConfig) -> Result<GrayImage, TraceError> {
-    let threshold = match config.threshold {
+/// Resolve the binarization threshold level for an image.
+pub fn resolve_threshold(img: &GrayImage, config: &TracingConfig) -> u8 {
+    match config.threshold {
         ThresholdMethod::Fixed(t) => t,
         ThresholdMethod::Otsu => {
-            let t = otsu_level(&img);
+            let t = otsu_level(img);
             if config.verbose {
                 eprintln!("  Threshold   Otsu = {}", t);
             }
             t
         }
-    };
+    }
+}
+
+/// Binarize a grayscale image at a resolved threshold level.
+pub fn binarize(
+    img: GrayImage,
+    threshold: u8,
+    config: &TracingConfig,
+) -> Result<GrayImage, TraceError> {
 
     // BinaryInverted: pixels BELOW the threshold become 255 (foreground).
     // This matches the convention that dark pixels in scanned glyph images

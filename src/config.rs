@@ -74,6 +74,11 @@ pub struct TracingConfig {
     /// This favors visual silhouette fidelity over preserving explicit
     /// straight-line sections.
     pub global_fit: bool,
+    /// If true, use the legacy binary-threshold + polygon pipeline instead
+    /// of the default sub-pixel iso-contour pipeline. The legacy pipeline
+    /// is also used automatically when `smooth_only` or `global_fit` is
+    /// set, and is a reasonable fallback for 1-bit source images.
+    pub legacy_fit: bool,
 
     // -- Diagnostics --
     /// Print progress to stderr. Libraries default to `false`;
@@ -111,6 +116,7 @@ impl Default for TracingConfig {
             codepoints: vec![],
             smooth_only: false,
             global_fit: false,
+            legacy_fit: false,
             verbose: false,
         }
     }

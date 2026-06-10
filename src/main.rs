@@ -84,6 +84,11 @@ struct Cli {
     /// Use global curve fitting for better visual silhouette fidelity
     #[arg(long)]
     global_fit: bool,
+
+    /// Use the legacy binary-threshold pipeline instead of the default
+    /// sub-pixel iso-contour pipeline
+    #[arg(long)]
+    legacy_fit: bool,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -114,6 +119,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         codepoints,
         smooth_only: cli.smooth_only && !cli.no_smooth_only,
         global_fit: cli.global_fit,
+        legacy_fit: cli.legacy_fit,
         verbose: true,
         ..TracingConfig::default()
     };

@@ -2,7 +2,7 @@
 
 Trace bitmap glyph images to bezier contours and insert them directly into UFO font sources.
 
-Designed for agentic AI type design pipelines — takes scanned or rendered letterforms and produces cubic outlines ready for editing or compilation into fonts.
+Designed for agentic AI type design pipelines — takes scanned or rendered letterforms and produces cubic outlines ready for editing or compilation into fonts. The tracer aims for production-quality type design structure: points at extrema with H/V handles, straight segments as lines, points at inflections, G2-harmonized smooth joins, and the minimum number of points needed to render the shape (see [docs/autotracing-research.md](docs/autotracing-research.md) for the research and design rationale).
 
 Built on the [Linebender](https://linebender.org) ecosystem: [kurbo](https://crates.io/crates/kurbo) for bezier curve math and optimal curve fitting via [`fit_to_bezpath_opt`](https://docs.rs/kurbo/latest/kurbo/fn.fit_to_bezpath_opt.html), and [norad](https://crates.io/crates/norad) for UFO reading/writing.
 
@@ -88,8 +88,9 @@ img2bez --input glyph.png \
 | `--chamfer` | 0 | Chamfer size (0 = off) |
 | `--threshold` | Otsu | Fixed brightness threshold (0-255), overrides Otsu |
 | `--invert` | false | Invert image before tracing |
-| `--smooth-only` | false | Use experimental extrema-only smooth curve fitting |
-| `--global-fit` | false | Use global curve fitting for better visual silhouette fidelity |
+| `--smooth-only` | false | Use experimental extrema-only smooth curve fitting (legacy pipeline) |
+| `--global-fit` | false | Use global curve fitting for better visual silhouette fidelity (legacy pipeline) |
+| `--legacy-fit` | false | Force the legacy binary-threshold pipeline instead of the sub-pixel default |
 | `--reference` | — | Reference `.glif` for quality evaluation |
 
 ## Library usage
@@ -113,18 +114,33 @@ let result = trace(Path::new("glyph.png"), &config)?;
 
 ## Pipeline overview
 
+The default pipeline traces the grayscale image directly, using the
+anti-aliasing for sub-pixel boundary accuracy. Aliased or 1-bit sources are
+detected automatically and routed through the legacy binary pipeline
+(also available explicitly via `--legacy-fit`).
+
 ```
- Input image
+ Input image (grayscale)
       |
- 1. Threshold (Otsu or fixed) ─── bitmap.rs
+ 0. Routing ─── lib.rs
+      ├── nearest-upscaled sources downscaled to true resolution
+      └── no anti-aliasing at the ink boundary → legacy pipeline
       |
- 2. Pixel-edge contour extraction (dual grid) ─── vectorize/decompose.rs
-      |
- 3. Optimal polygon approximation (DP) ─── vectorize/polygon.rs
-      |
- 4. Sub-pixel vertex refinement ─── vectorize/polygon.rs
-      |
- 5. Corner detection + curve fitting ─── vectorize/curve.rs
+ Default: sub-pixel typefit            Legacy: binary potrace-style
+      |                                     |
+ 1. Marching-squares iso-contours      1. Threshold (Otsu or fixed)
+    at the threshold level                ─── bitmap.rs
+    ─── vectorize/subpixel.rs          2. Pixel-edge contour extraction
+ 2. Resample + adaptive smoothing         ─── vectorize/decompose.rs
+ 3. Curvature features: corners,       3. Optimal polygon approximation
+    straights, tangent points,            ─── vectorize/polygon.rs
+    extrema, inflections, chamfers     4. Alpha-based corner detection
+ 4. Constrained cubic fitting             + curve fitting
+    (H/V tangents at extrema;             ─── vectorize/curve.rs
+    inflection split; kurbo fallback)
+ 5. Corner reconstruction, G1 align,
+    G2 harmonization
+    ─── vectorize/typefit.rs
       |
  6. Post-processing ─── cleanup/
       ├── Contour direction (CCW outer, CW counter)
@@ -137,13 +153,68 @@ let result = trace(Path::new("glyph.png"), &config)?;
  8. UFO output ─── ufo.rs
 ```
 
+## Tracing quality
+
+Structural scores from the autoresearch stress gate (clean renders of the
+reference font, traced and compared against the reference UFO outlines:
+point count and placement, line/curve structure, H/V handles, matched
+reference points). Updated 2026-06-09.
+
+| Glyph | Score | Structure (trace vs reference) | Matched ref points |
+|-------|-------|-------------------------------|--------------------|
+| o | 1.000 | 8c+0l vs 8c+0l | 8/8 |
+| O | 1.000 | 8c+0l vs 8c+0l | 8/8 |
+| v | 0.984 | 0c+15l vs 0c+16l | 16/16 |
+| e | 0.964 | 9c+9l vs 8c+10l | 17/18 |
+| c | 0.963 | 8c+8l vs 8c+8l | 16/16 |
+| g | 0.950 | 12c+11l vs 12c+12l | 23/24 |
+| G | 0.950 | 11c+15l vs 8c+18l | 26/26 |
+| 3 | 0.950 | 15c+11l vs 12c+14l | 26/26 |
+| a | 0.944 | 16c+12l vs 12c+15l | 26/27 |
+| w | 0.940 | 5c+25l vs 0c+28l | 27/28 |
+| b | 0.939 | 10c+9l vs 8c+11l | 19/19 |
+| d | 0.939 | 10c+9l vs 8c+11l | 19/19 |
+| R | 0.933 | 8c+19l vs 6c+20l | 24/26 |
+| u | 0.932 | 6c+13l vs 4c+15l | 18/19 |
+| s | 0.918 | 16c+7l vs 12c+10l | 19/22 |
+| q | 0.917 | 11c+11l vs 8c+11l | 19/19 |
+| B | 0.915 | 10c+15l vs 8c+16l | 21/24 |
+| 0 | 0.915 | 8c+1l vs 8c+0l | 7/8 |
+| p | 0.911 | 13c+8l vs 8c+11l | 19/19 |
+| Q | 0.910 | 14c+10l vs 10c+14l | 24/24 |
+| 8 | 0.910 | 20c+0l vs 16c+2l | 18/18 |
+| n | 0.906 | 5c+15l vs 4c+15l | 15/19 |
+| m | 0.891 | 12c+18l vs 8c+21l | 26/29 |
+| C | 0.877 | 12c+6l vs 8c+8l | 16/16 |
+
+Mean over the core a/c/e/g/s/v/R/B/n/o sweep: **0.948** (legacy
+pipeline: 0.878). Regenerate any row with:
+
+```bash
+./render-specimen.sh --no-build --no-open --text "o" -w /tmp/sweep-o
+grep stress_ /tmp/sweep-o/structural_summary.txt
+```
+
 ## Features
 
-- **Potrace-style pipeline**: decompose, polygon, curve — adapted for font outlines
-- **Extrema-aware splitting**: curves are split at bounding-box extrema so handles naturally align H/V
-- **Grid snapping**: on-curve points snap to an integer grid while off-curve handles preserve curve accuracy
+- **Sub-pixel boundary extraction**: marching squares on the grayscale at
+  the threshold iso-level keeps the ~0.1px accuracy that anti-aliasing
+  carries, instead of quantizing to binary first
+- **Type-design structure detection**: on-curve points are placed where a
+  designer puts them — extrema (H/V handles), tangent points, inflections,
+  corners, chamfers — and nowhere else
+- **Constrained cubic fitting**: tangent directions are fixed (exactly H/V
+  at extrema) and only handle lengths are solved; kurbo's near-optimal
+  `fit_to_bezpath_opt` handles sections that genuinely need subdivision
+- **G2 harmonization**: smooth joins get the Glyphs/FontLab equal-curvature
+  treatment after G1 alignment
+- **Corner reconstruction**: rasterization-rounded corners between straight
+  edges are rebuilt as sharp line intersections
+- **Grid snapping**: on-curve points snap to an integer grid while off-curve
+  handles preserve curve accuracy
 - **Rayon parallelism**: contours are fitted in parallel
-- **Raster IoU evaluation**: compare traced output against a reference with pixel-level accuracy
+- **Raster IoU evaluation**: compare traced output against a reference with
+  pixel-level accuracy
 
 ## Cargo features
 
@@ -169,6 +240,7 @@ IMG2BEZ_DEBUG_SPLITS=1 img2bez --input glyph.png --output MyFont.ufo --name A
 | `IMG2BEZ_DEBUG_POLYGON` | Output polygon as straight lines (no curve fitting) |
 | `IMG2BEZ_DEBUG_SPLITS` | Print split-point analysis per contour |
 | `IMG2BEZ_DEBUG_FIT` | Print per-section curve fitting details |
+| `IMG2BEZ_DEBUG_TYPEFIT` | Print sub-pixel pipeline splits, line sections, and fit errors |
 | `IMG2BEZ_DEBUG_NO_CLEANUP` | Skip all post-processing |
 | `IMG2BEZ_DEBUG_PIXELDIFF` | Save 1:1 pixel diff image |
 

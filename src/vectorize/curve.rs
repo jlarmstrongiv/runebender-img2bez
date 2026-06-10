@@ -32,6 +32,58 @@ const COMPLEX_CONTOUR_TRANSITION_THRESHOLD: f64 = 0.55;
 /// to avoid creating tiny no-man's-land segments.
 const MIN_SECTION_CHORD: f64 = 8.0;
 
+/// Minimum direction change (degrees) at a polygon vertex for a
+/// moderate-alpha corner candidate to be accepted. Alpha alone conflates
+/// "far from the neighbor chord" with "sharp turn": on large smooth arcs
+/// the optimal polygon uses long segments, so mid-arc vertices deviate far
+/// from the chord (alpha up to ~0.93) while only turning ~10-20 degrees.
+/// Shallow-turn corners are still accepted when alpha >=
+/// FALSE_CORNER_GENUINE_ALPHA (e.g. serif and apex joins in `v`, which
+/// turn 18-25 degrees but score alpha >= 0.97).
+const MIN_CORNER_TURN_DEG: f64 = 30.0;
+
+/// Collinearity tolerance (polygon units) for straight probes around
+/// transition crossings.
+const TRANSITION_STRAIGHT_TOLERANCE: f64 = 3.0;
+
+/// Maximum span for a flat to count as an overshoot flat. Longer
+/// axis-aligned straights at a bbox extreme are real features (stem
+/// edges, crossbars), not the locally flat extremum of a curve.
+const OVERSHOOT_FLAT_MAX_SPAN: f64 = 150.0;
+
+/// Minimum adjacent polygon-segment length for a shallow-turn,
+/// moderate-alpha corner candidate to be accepted as a straight-to-curve
+/// junction. A genuine junction (stem meeting an arch) has the straight
+/// itself as one flank; mid-arc bulge vertices only have short facets.
+const CORNER_JUNCTION_MIN_FLANK: f64 = 100.0;
+
+/// A transition-pair run that is nearly axis-aligned and sits at the
+/// contour's corresponding bbox extreme is an overshoot flat (the locally
+/// flat top/bottom/side of a round shape), not a deliberate straight.
+/// Band (polygon units) around the bbox extreme, and maximum angle from
+/// the axis (degrees).
+const TRANSITION_EXTREME_BAND: f64 = 18.0;
+const TRANSITION_EXTREME_AXIS_MAX_DEG: f64 = 20.0;
+
+/// A polygon segment at least this long is a straight line in the source
+/// image, so both its endpoints are structural split points — even when
+/// the line joins its neighbors tangentially, which leaves every vertex
+/// with low alpha (corner detection) and too few vertices for smoothed
+/// alpha statistics (transition detection) to notice. Scaled up on large
+/// contours where polygon facets of gentle curves grow long; the optimal
+/// polygon keeps facets of genuinely curved regions below ~15% of the
+/// bbox diagonal.
+const LONG_SEGMENT_SPLIT_MIN: f64 = 90.0;
+const LONG_SEGMENT_SPLIT_DIAG_FRACTION: f64 = 0.15;
+
+/// Shallow-turn corner candidates this close to an accepted corner are
+/// re-admitted: they are the tangent points where a terminal cut or serif
+/// ends and the curve begins — standard structural points in type
+/// outlines. Mid-arc false corners (the reason shallow turns are rejected)
+/// never have a genuine corner nearby.
+const CORNER_NEIGHBOR_READMIT_VERTICES: usize = 4;
+const CORNER_NEIGHBOR_READMIT_DIST: f64 = 60.0;
+
 /// Section chord length below which a more permissive straightness
 /// tolerance is applied. Bitmap tracing creates small curved artifacts
 /// at junctions that should be straight lines.
@@ -428,8 +480,45 @@ pub fn polygon_to_bezpath_with_diagnostics(
         })
         .collect();
 
-    // Find corner indices (sharp turns).
-    let corners: Vec<usize> = (0..m).filter(|&j| alphas[j] >= params.alphamax).collect();
+    // Find corner indices (sharp turns). Alpha flags candidates; the turn
+    // angle confirms moderate-alpha ones, rejecting mid-arc vertices of
+    // large smooth curves whose alpha is high only because the polygon
+    // segments are long. Very high alpha (>= FALSE_CORNER_GENUINE_ALPHA)
+    // is accepted regardless of turn: genuine shallow joins (serifs, `v`
+    // apexes) turn under 30 degrees but score alpha well above it.
+    // A shallow-turn, moderate-alpha candidate is still accepted when one
+    // of its flanking polygon segments is long: that segment is a real
+    // straight and the vertex is its junction with a curve (e.g. an `n`
+    // stem meeting the arch at ~11 degrees).
+    let mut corners: Vec<usize> = (0..m)
+        .filter(|&j| {
+            alphas[j] >= params.alphamax
+                && (alphas[j] >= FALSE_CORNER_GENUINE_ALPHA
+                    || vertex_turn_degrees(v, j, m) >= MIN_CORNER_TURN_DEG
+                    || max_flank_length(v, j, m) >= CORNER_JUNCTION_MIN_FLANK)
+        })
+        .collect();
+
+    // Second pass: re-admit shallow-turn candidates near an accepted
+    // corner — the tangent points where a terminal cut or serif ends and
+    // the curve begins.
+    let accepted: Vec<usize> = corners.clone();
+    for j in 0..m {
+        if alphas[j] < params.alphamax || corners.contains(&j) {
+            continue;
+        }
+        let near_accepted = accepted.iter().any(|&c| {
+            let d = if j > c { j - c } else { c - j };
+            let cyclic = d.min(m - d);
+            cyclic <= CORNER_NEIGHBOR_READMIT_VERTICES
+                && tuple_distance(v[j], v[c]) <= CORNER_NEIGHBOR_READMIT_DIST
+        });
+        if near_accepted {
+            corners.push(j);
+        }
+    }
+    corners.sort_unstable();
+    let corner_set: HashSet<usize> = corners.iter().copied().collect();
 
     // Find curvature transitions: where the polygon changes from
     // straight (alpha ≈ 0) to curved or vice versa. These are
@@ -440,6 +529,7 @@ pub fn polygon_to_bezpath_with_diagnostics(
         CURVATURE_TRANSITION_THRESHOLD
     };
     let transitions = find_curvature_transitions(&alphas, transition_threshold);
+    let transitions = filter_weak_transitions(&transitions, &corner_set, v, m);
 
     // Build split points: corners + ALL transitions.
     // Corners and transitions serve different structural purposes:
@@ -447,11 +537,29 @@ pub fn polygon_to_bezpath_with_diagnostics(
     // straight sections meet curved sections. Both are needed even
     // when they're near each other (e.g., a chamfered corner adjacent
     // to a stem/curve boundary).
-    let corner_set: HashSet<usize> = corners.iter().copied().collect();
+
+    // Endpoints of long polygon segments are also structural splits: a
+    // long facet is a straight line in the source, but when it joins its
+    // neighbors tangentially (e.g. a stem flowing into an arch) neither
+    // corner nor transition detection can see it.
+    let long_segment_threshold =
+        (polygon_bbox_diagonal(v) * LONG_SEGMENT_SPLIT_DIAG_FRACTION).max(LONG_SEGMENT_SPLIT_MIN);
+    let long_segment_splits: Vec<usize> = (0..m)
+        .flat_map(|j| {
+            let k = (j + 1) % m;
+            if tuple_distance(v[j], v[k]) >= long_segment_threshold {
+                vec![j, k]
+            } else {
+                vec![]
+            }
+        })
+        .collect();
+
     let mut base_splits: Vec<usize> = corners
         .iter()
         .copied()
         .chain(transitions.iter().copied())
+        .chain(long_segment_splits.iter().copied())
         .collect();
     base_splits.sort_unstable();
     base_splits.dedup();
@@ -468,10 +576,26 @@ pub fn polygon_to_bezpath_with_diagnostics(
         );
         eprintln!("  Total polygon vertices: {}", m);
         eprintln!("  Corners ({}):", corners.len());
+        for j in 0..m {
+            if alphas[j] >= params.alphamax && !corner_set.contains(&j) {
+                eprintln!(
+                    "    rejected[{}] = ({:.1}, {:.1})  alpha={:.3} turn={:.1}deg",
+                    j,
+                    v[j].0,
+                    v[j].1,
+                    alphas[j],
+                    vertex_turn_degrees(v, j, m)
+                );
+            }
+        }
         for &ci in &corners {
             eprintln!(
-                "    corner[{}] = ({:.1}, {:.1})  alpha={:.3}",
-                ci, v[ci].0, v[ci].1, alphas[ci]
+                "    corner[{}] = ({:.1}, {:.1})  alpha={:.3} turn={:.1}deg",
+                ci,
+                v[ci].0,
+                v[ci].1,
+                alphas[ci],
+                vertex_turn_degrees(v, ci, m)
             );
         }
         eprintln!("  Transitions ({}):", transitions.len());
@@ -3497,16 +3621,7 @@ fn find_curvature_transitions(alphas: &[f64], threshold: f64) -> Vec<usize> {
         return vec![];
     }
 
-    // Smooth alphas with a 5-vertex cyclic moving average.
-    let smoothed: Vec<f64> = (0..m)
-        .map(|j| {
-            let mut sum = 0.0;
-            for k in 0..5 {
-                sum += alphas[(j + m - 2 + k) % m];
-            }
-            sum / 5.0
-        })
-        .collect();
+    let smoothed = smooth_alphas_window5(alphas);
 
     let mut transitions = Vec::new();
     for j in 0..m {
@@ -3519,6 +3634,149 @@ fn find_curvature_transitions(alphas: &[f64], threshold: f64) -> Vec<usize> {
     }
     transitions
 }
+
+/// 5-vertex cyclic moving average of per-vertex alphas.
+fn smooth_alphas_window5(alphas: &[f64]) -> Vec<f64> {
+    let m = alphas.len();
+    (0..m)
+        .map(|j| {
+            let mut sum = 0.0;
+            for k in 0..5 {
+                sum += alphas[(j + m - 2 + k) % m];
+            }
+            sum / 5.0
+        })
+        .collect()
+}
+
+/// Direction change (degrees, 0-180) of the polygon at vertex j.
+fn vertex_turn_degrees(v: &[(f64, f64)], j: usize, m: usize) -> f64 {
+    let i = (j + m - 1) % m;
+    let k = (j + 1) % m;
+    let ux = v[j].0 - v[i].0;
+    let uy = v[j].1 - v[i].1;
+    let wx = v[k].0 - v[j].0;
+    let wy = v[k].1 - v[j].1;
+    let cross = ux * wy - uy * wx;
+    let dot = ux * wx + uy * wy;
+    if cross == 0.0 && dot == 0.0 {
+        return 0.0;
+    }
+    cross.atan2(dot).abs().to_degrees()
+}
+
+/// Drop transition crossings whose local flat is an overshoot flat.
+///
+/// On large smooth curves the smoothed alpha hovers just below the
+/// transition threshold almost everywhere, producing crossings that chop
+/// the locally flat extremum of a round shape (e.g. the top of an `o`)
+/// into stray line segments. Those are the only crossings worth
+/// rejecting: other "weak" crossings mark genuine structure — straight
+/// feature boundaries or inflection regions (an `s` spine) where type
+/// outlines place points. Judge each crossing by the longer of its two
+/// collinear probes; short axis-aligned flats at the contour's bbox
+/// extreme are overshoot flats, not deliberate straights.
+fn filter_weak_transitions(
+    transitions: &[usize],
+    corner_set: &HashSet<usize>,
+    v: &[(f64, f64)],
+    m: usize,
+) -> Vec<usize> {
+    transitions
+        .iter()
+        .copied()
+        .filter(|&j| {
+            // A crossing near an accepted corner bounds a real feature
+            // (e.g. the tangent point of a terminal cut whose other end
+            // is the cut's corner cluster) even when its flat sits at a
+            // bbox extreme. Overshoot flats never have corners nearby.
+            let near_corner = corner_set.iter().any(|&c| {
+                let d = if j > c { j - c } else { c - j };
+                d.min(m - d) <= CORNER_NEIGHBOR_READMIT_VERTICES
+            });
+            if near_corner {
+                return true;
+            }
+            let (fwd_chord, fwd_pts) = straight_probe(v, j, m, true);
+            let (bwd_chord, bwd_pts) = straight_probe(v, j, m, false);
+            let fwd_overshoot =
+                fwd_chord <= OVERSHOOT_FLAT_MAX_SPAN && is_overshoot_flat(&fwd_pts, v);
+            let bwd_overshoot =
+                bwd_chord <= OVERSHOOT_FLAT_MAX_SPAN && is_overshoot_flat(&bwd_pts, v);
+            let genuine = !fwd_overshoot && !bwd_overshoot;
+            if !genuine && std::env::var("IMG2BEZ_DEBUG_SPLITS").is_ok() {
+                eprintln!(
+                    "    dropped transition [{}] ({:.1},{:.1}) probes fwd={:.1} bwd={:.1} \
+                     (overshoot flat)",
+                    j, v[j].0, v[j].1, fwd_chord, bwd_chord,
+                );
+            }
+            genuine
+        })
+        .collect()
+}
+
+/// Greedily extend a collinear span from vertex `j` in one direction.
+///
+/// Returns the chord length of the longest prefix that stays within
+/// TRANSITION_STRAIGHT_TOLERANCE of a straight line, plus its points.
+fn straight_probe(
+    v: &[(f64, f64)],
+    j: usize,
+    m: usize,
+    forward: bool,
+) -> (f64, Vec<(f64, f64)>) {
+    let mut pts = vec![v[j]];
+    let mut i = j;
+    loop {
+        let next = if forward { (i + 1) % m } else { (i + m - 1) % m };
+        if next == j {
+            break;
+        }
+        pts.push(v[next]);
+        if pts.len() > 2 && collinear_deviation(&pts) > TRANSITION_STRAIGHT_TOLERANCE {
+            pts.pop();
+            break;
+        }
+        i = next;
+    }
+    (tuple_distance(pts[0], pts[pts.len() - 1]), pts)
+}
+
+/// Length of the longer of the two polygon segments adjacent to vertex j.
+fn max_flank_length(v: &[(f64, f64)], j: usize, m: usize) -> f64 {
+    let i = (j + m - 1) % m;
+    let k = (j + 1) % m;
+    tuple_distance(v[i], v[j]).max(tuple_distance(v[j], v[k]))
+}
+
+/// True if `run` is a near-axis-aligned flat sitting at its contour's
+/// corresponding bbox extreme — the locally flat top/bottom/side of a
+/// round shape (overshoot region). Type outlines draw these as curves
+/// with a single extremum point, never as line segments.
+fn is_overshoot_flat(run: &[(f64, f64)], contour: &[(f64, f64)]) -> bool {
+    if run.len() < 2 {
+        return false;
+    }
+    let first = run[0];
+    let last = run[run.len() - 1];
+    let dx = (last.0 - first.0).abs();
+    let dy = (last.1 - first.1).abs();
+    let (x0, y0, x1, y1) = polygon_bbox(contour);
+    let max_off_axis = (TRANSITION_EXTREME_AXIS_MAX_DEG.to_radians()).tan();
+    if dx > dy && dy <= dx * max_off_axis {
+        // Near-horizontal: at the top or bottom of the contour?
+        run.iter()
+            .all(|p| p.1 - y0 <= TRANSITION_EXTREME_BAND || y1 - p.1 <= TRANSITION_EXTREME_BAND)
+    } else if dy > dx && dx <= dy * max_off_axis {
+        // Near-vertical: at the left or right side of the contour?
+        run.iter()
+            .all(|p| p.0 - x0 <= TRANSITION_EXTREME_BAND || x1 - p.0 <= TRANSITION_EXTREME_BAND)
+    } else {
+        false
+    }
+}
+
 
 /// Estimate the unit tangent direction at one end of a smoothed polygon section.
 ///

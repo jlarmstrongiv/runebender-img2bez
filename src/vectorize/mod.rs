@@ -1,11 +1,21 @@
-//! Vectorization pipeline: bitmap → bezier contours.
+//! Vectorization pipelines: bitmap → bezier contours.
 //!
+//! Default (sub-pixel, for anti-aliased sources):
+//! 1. Marching-squares iso-contour extraction at the threshold level
+//!    (`subpixel`) — keeps ~0.1px boundary accuracy from the AA.
+//! 2. Curvature-based segmentation, constrained cubic fitting, and
+//!    G1/G2 harmonization (`typefit`).
+//!
+//! Legacy (binary, for aliased/1-bit sources and the `--legacy-fit`,
+//! `--smooth-only`, `--global-fit` modes):
 //! 1. Pixel-edge contour extraction (dual grid)
 //! 2. Optimal polygon approximation (DP)
 //! 3. Sub-pixel vertex refinement
 //! 4. Alpha-based corner detection and Bezier curve generation
 
 pub mod curve;
+pub mod subpixel;
+pub mod typefit;
 pub mod decompose;
 pub mod polygon;
 pub mod smooth_fit;
@@ -25,6 +35,60 @@ const FRAME_CONTOUR_THRESHOLD: f64 = 0.9;
 /// Run the full vectorization pipeline: binary image → font-unit BezPaths.
 pub fn trace(gray: &GrayImage, config: &TracingConfig) -> Vec<BezPath> {
     trace_with_diagnostics(gray, config).0
+}
+
+/// Sub-pixel pipeline: grayscale iso-contours → type-quality BezPaths.
+///
+/// Extracts the boundary at the threshold iso-level with sub-pixel
+/// precision (using anti-aliasing information the binary pipeline
+/// discards), then segments and fits it with the typefit pipeline.
+pub fn trace_subpixel(
+    gray: &GrayImage,
+    threshold: u8,
+    config: &TracingConfig,
+) -> (Vec<BezPath>, TraceDiagnostics) {
+    let (image_width, image_height) = gray.dimensions();
+    let height = image_height as f64;
+    let scale = config.target_height / height;
+    let min_area = (config.min_contour_area / (scale * scale)).max(2.0);
+
+    let mut contours = subpixel::extract_iso_contours(gray, threshold, config.invert, min_area);
+    let iw = image_width as f64;
+    let ih = image_height as f64;
+    contours.retain(|c| {
+        let (x0, y0, x1, y1) = c.bbox();
+        !(x1 - x0 > iw * FRAME_CONTOUR_THRESHOLD && y1 - y0 > ih * FRAME_CONTOUR_THRESHOLD)
+    });
+
+    // Fitting accuracy in pixels. Type quality favors minimal points over
+    // pixel-perfect tracking: a squarish bowl quadrant should fit one
+    // strong-tension cubic (as a designer would draw it) rather than
+    // subdivide, so allow a couple of pixels of deviation.
+    let accuracy = (config.fit_accuracy / scale).clamp(0.5, 3.0);
+    let transform =
+        Affine::scale(scale) * Affine::translate(Vec2::new(0.0, config.y_offset / scale));
+
+    #[cfg(feature = "parallel")]
+    let paths: Vec<BezPath> = contours
+        .par_iter()
+        .map(|c| {
+            let mut p = typefit::trace_contour(c, accuracy);
+            p.apply_affine(transform);
+            p
+        })
+        .collect();
+
+    #[cfg(not(feature = "parallel"))]
+    let paths: Vec<BezPath> = contours
+        .iter()
+        .map(|c| {
+            let mut p = typefit::trace_contour(c, accuracy);
+            p.apply_affine(transform);
+            p
+        })
+        .collect();
+
+    (paths, TraceDiagnostics::default())
 }
 
 /// Run the full vectorization pipeline and return post-fit validation counters.
