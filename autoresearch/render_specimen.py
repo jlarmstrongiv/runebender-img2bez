@@ -45,10 +45,10 @@ GLYPH_PADDING = 18
 STRUCTURE_OUTLINE_WIDTH = 2.2
 HANDLE_LINE_WIDTH = STRUCTURE_OUTLINE_WIDTH
 
-BG = "#101010"
-PANEL = "#1c1c1c"
-PANEL_DARK = "#151515"
-OVERLAY_BG = "#191919"
+BG = "#0c0c0c"
+PANEL = "#161616"
+PANEL_DARK = "#161616"
+OVERLAY_BG = "#161616"
 RASTER_GRAY = "#b8b8b8"
 GRID_MINOR = "#262626"
 GRID_MAJOR = "#3b3b3b"
@@ -56,7 +56,7 @@ CELL_GRID_MINOR = 24
 CELL_GRID_MAJOR = 96
 CELL_GRID_ALPHA = 0.48
 GRID_GREEN = "#66ee88"
-STROKE = "#363636"
+STROKE = "#4a4a4a"
 TEXT = "#efefef"
 HANDLE_LINE = "#909090"
 GREEN = "#66ee88"
@@ -178,6 +178,7 @@ def main() -> int:
         font_metrics=font_metrics,
         metrics=metrics,
         source_image=source_image,
+        reference_ufo=reference_ufo,
         title=args.title,
         input_text=args.input_text if args.input_text is not None else display_input_text(args.glyph),
     )
@@ -206,6 +207,7 @@ def render_specimen(
     font_metrics: FontMetrics,
     metrics: dict[str, str],
     source_image: Path | None,
+    reference_ufo: Path,
     title: str,
     input_text: str,
 ) -> None:
@@ -244,7 +246,7 @@ def render_specimen(
         overlay_mode="fill",
     )
 
-    draw_footer(db, footer, reference, traced, metrics, source_image)
+    draw_footer(db, footer, reference, traced, metrics, source_image, reference_ufo, font_metrics)
 
     db.saveImage(str(output))
     db.endDrawing()
@@ -276,7 +278,7 @@ def draw_header(db, box: Box, title: str, input_text: str) -> None:
     draw_text(db, title, (left_x, top_baseline), HEADLINE_BOLD_FONT, HEADER_TEXT_SIZE, fallback="Helvetica")
     draw_text(
         db,
-        f"{REPO_URL} @ {git_short_hash()}",
+        f"{REPO_URL}  @  {git_short_hash()}",
         (left_x, bottom_baseline),
         HEADLINE_FONT,
         HEADER_TEXT_SIZE,
@@ -336,12 +338,6 @@ def draw_row(
 
 def draw_cell_label(db, box: Box, row_label: str, title: str) -> None:
     label = box.label_area()
-    fill(db, PANEL)
-    db.rect(label.x, label.y, label.w, label.h)
-    stroke(db, STROKE)
-    db.strokeWidth(1.5)
-    db.line((label.x, label.y), (label.x1, label.y))
-
     draw_text(db, row_label, (label.x + 22, label.y + 18), MONO_FONT, TECH_SIZE, fallback="Courier")
     draw_text(
         db,
@@ -366,6 +362,7 @@ def draw_structure_cell(
     transform = make_transform(viewport, content, padding=GLYPH_PADDING)
     if SHOW_METRIC_LINES:
         draw_metric_lines(db, content, transform, font_metrics)
+    draw_filled_glyph(db, glyph, transform, RASTER_GRAY, alpha=0.12)
     draw_glyph_outline(db, glyph, transform, WHITE_LINE, width=STRUCTURE_OUTLINE_WIDTH, alpha=0.95)
     draw_glyph_handles(db, glyph, transform)
     draw_glyph_points(db, glyph, transform)
@@ -416,6 +413,8 @@ def draw_footer(
     traced: Glyph,
     metrics: dict[str, str],
     source_image: Path | None,
+    reference_ufo: Path,
+    font_metrics: FontMetrics,
 ) -> None:
     draw_panel(db, box, PANEL)
     ref_stats = glyph_stats(reference)
@@ -425,17 +424,17 @@ def draw_footer(
             ("input", display_input_text(reference.name)),
             ("unicode", unicode_sequence(display_input_text(reference.name))),
             ("source", source_image.name if source_image else "--"),
-            ("glyph", reference.name),
-            ("canvas", f"{PAGE}x{PAGE}"),
+            ("ufo", reference_ufo.name),
+            ("upm", format_number(font_metrics.units_per_em)),
             ("renderer", "Drawbot Skia"),
         ],
         [
-            ("ref contours", str(ref_stats["contours"])),
-            ("ref oncurves", str(ref_stats["oncurves"])),
-            ("ref offcurves", str(ref_stats["offcurves"])),
-            ("ref curves", str(ref_stats["curves"])),
-            ("ref lines", str(ref_stats["lines"])),
-            ("ref width", format_number(reference.width)),
+            ("reference contours", str(ref_stats["contours"])),
+            ("reference oncurves", str(ref_stats["oncurves"])),
+            ("reference offcurves", str(ref_stats["offcurves"])),
+            ("reference curves", str(ref_stats["curves"])),
+            ("reference lines", str(ref_stats["lines"])),
+            ("reference width", format_number(reference.width)),
         ],
         [
             ("trace contours", str(trace_stats["contours"])),
@@ -465,7 +464,7 @@ def draw_footer(
     col_w = (box.w - 64) / len(columns)
     for col_index, rows in enumerate(columns):
         x = box.x + 32 + col_index * col_w
-        y = box.y1 - 52
+        y = box.y1 - 64
         for label, value in rows:
             draw_key_value(db, titlecase_label(label), value, (x, y), col_w - 24)
             y -= FOOTER_LINE_GAP
@@ -484,7 +483,6 @@ def draw_cell_background(db, box: Box) -> None:
     stroke(db, None)
     fill(db, PANEL_DARK)
     db.rect(box.x, box.y, box.w, box.h)
-    draw_editor_grid(db, box, minor=CELL_GRID_MINOR, major=CELL_GRID_MAJOR, alpha=CELL_GRID_ALPHA)
 
 
 def draw_page_grid(db) -> None:
@@ -680,16 +678,16 @@ def draw_glyph_points(db, glyph: Glyph, transform: Transform) -> None:
                 fill(db, BG)
                 db.strokeWidth(2.7)
                 db.oval(x - 6.5, y - 6.5, 13, 13)
-            elif point.typ == "line":
+            elif point.smooth:
+                stroke(db, GREEN_DARK)
+                fill(db, BG)
+                db.strokeWidth(2.9)
+                db.oval(x - 7.1, y - 7.1, 14.2, 14.2)
+            else:
                 stroke(db, ORANGE)
                 fill(db, BG)
                 db.strokeWidth(2.7)
                 db.rect(x - 6.2, y - 6.2, 12.4, 12.4)
-            else:
-                stroke(db, GREEN_DARK if point.smooth else ORANGE)
-                fill(db, BG)
-                db.strokeWidth(2.9)
-                db.oval(x - 7.1, y - 7.1, 14.2, 14.2)
 
 
 def draw_image_fit(
@@ -1053,6 +1051,7 @@ def titlecase_label(value: str) -> str:
         "Ufo": "UFO",
         "Pts": "Pts",
         "Ref": "Ref",
+        "Upm": "UPM",
     }.items():
         text = text.replace(source, replacement)
     return text
@@ -1126,8 +1125,28 @@ def draw_key_value(db, key: str, value: str, position: tuple[float, float], max_
     x, y = position
     key_text = f"{key}:"
     draw_text(db, key_text, (x, y), MONO_FONT, FOOTER_SIZE, fallback="Courier")
-    value_x = x + text_width(db, f"{key_text} ", MONO_FONT, FOOTER_SIZE, fallback="Courier")
-    draw_text(db, value, (value_x, y), MONO_FONT, FOOTER_SIZE, fallback="Courier", color=GREEN)
+    key_width = text_width(db, f"{key_text} ", MONO_FONT, FOOTER_SIZE, fallback="Courier")
+    value_x = x + key_width
+    value_width = max_width - key_width
+    clipped_value = truncate_to_width(db, value, value_width, MONO_FONT, FOOTER_SIZE, fallback="Courier")
+    draw_text(db, clipped_value, (value_x, y), MONO_FONT, FOOTER_SIZE, fallback="Courier", color=GREEN)
+
+
+def truncate_to_width(db, text: str, max_width: float, fonts: list[str], size: float, fallback: str) -> str:
+    if max_width <= 0:
+        return ""
+    if text_width(db, text, fonts, size, fallback=fallback) <= max_width:
+        return text
+    marker = "..."
+    if text_width(db, marker, fonts, size, fallback=fallback) > max_width:
+        return ""
+    clipped = text
+    while clipped:
+        candidate = f"{clipped}{marker}"
+        if text_width(db, candidate, fonts, size, fallback=fallback) <= max_width:
+            return candidate
+        clipped = clipped[:-1]
+    return marker
 
 
 def text_width(db, text: str, fonts: list[str], size: float, fallback: str) -> float:
