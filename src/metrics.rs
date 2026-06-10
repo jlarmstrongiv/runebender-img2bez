@@ -1,3 +1,6 @@
+// Copyright 2026 the img2bez Authors
+// SPDX-License-Identifier: MIT
+
 //! Glyph positioning and advance width computation.
 
 use kurbo::{Affine, BezPath, Shape, Vec2};

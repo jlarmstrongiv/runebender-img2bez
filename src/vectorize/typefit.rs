@@ -1,3 +1,6 @@
+// Copyright 2026 the img2bez Authors
+// SPDX-License-Identifier: MIT
+
 //! Type-design-quality curve fitting from sub-pixel boundaries.
 //!
 //! Implements the structure a type designer would draw (after
@@ -69,6 +72,11 @@ const CORNER_FLAT_DEV_FLOOR: f64 = 0.45;
 /// How far (samples) an accepted run's ends may extend with the relaxed
 /// floor, absorbing the corner-rounding tail its growth stuttered over.
 const RUN_EXTEND_MAX_SAMPLES: usize = 20;
+
+/// A run is axis-aligned (and therefore a stem/crossbar/serif candidate
+/// even without a corner at either end) when its chord lies within this
+/// many degrees of horizontal or vertical.
+const RUN_AXIS_MAX_DEG: f64 = 20.0;
 
 /// Minimum chord for a free-standing straight run, and the (smaller)
 /// minimum for runs that end at corners (serif/terminal flats).
@@ -288,7 +296,10 @@ pub fn trace_contour(contour: &SubpixelContour, accuracy: f64) -> BezPath {
             "  typefit: contour n={} splits={} ({} corners, {} runs) sigma={:.1} mean_turn={:.3}",
             n,
             splits.len(),
-            splits.iter().filter(|s| s.kind == SplitKind::Corner).count(),
+            splits
+                .iter()
+                .filter(|s| s.kind == SplitKind::Corner)
+                .count(),
             line_sections.len(),
             sigma,
             mean_turn,
@@ -400,6 +411,7 @@ fn collapse_corner_slivers(c: FittedContour) -> FittedContour {
     let mut joint_kind = Vec::with_capacity(n);
     let mut skip = vec![false; n];
     let mut replace_end: Vec<Option<Point>> = vec![None; n];
+    #[allow(clippy::needless_range_loop)] // cyclic neighbor access across several arrays
     for i in 0..n {
         let p = (i + n - 1) % n;
         let nx = (i + 1) % n;
@@ -524,9 +536,7 @@ fn gaussian_smooth_closed(points: &[(f64, f64)], sigma: f64) -> Vec<(f64, f64)> 
 
 fn detect_corners(turns: &[f64], n: usize) -> Vec<usize> {
     let central_min = CORNER_CENTRAL_TURN_DEG.to_radians();
-    let central = |i: usize| -> f64 {
-        turns[(i + n - 1) % n] + turns[i] + turns[(i + 1) % n]
-    };
+    let central = |i: usize| -> f64 { turns[(i + n - 1) % n] + turns[i] + turns[(i + 1) % n] };
     let window = |i: usize| -> f64 {
         let mut s = 0.0;
         for k in 0..(2 * CORNER_WINDOW + 1) {
@@ -572,15 +582,11 @@ fn detect_corners(turns: &[f64], n: usize) -> Vec<usize> {
 
 /// Maximal runs of samples within STRAIGHT_TOLERANCE of their chord.
 /// Returns (start, end) sample indices (cyclic).
-fn detect_straight_runs(
-    sm: &[(f64, f64)],
-    corners: &[usize],
-    n: usize,
-) -> Vec<(usize, usize)> {
+fn detect_straight_runs(sm: &[(f64, f64)], corners: &[usize], n: usize) -> Vec<(usize, usize)> {
     let near_corner = |i: usize| -> bool {
-        corners
-            .iter()
-            .any(|&c| (i + n - c) % n <= SPLIT_SNAP_SAMPLES || (c + n - i) % n <= SPLIT_SNAP_SAMPLES)
+        corners.iter().any(|&c| {
+            (i + n - c) % n <= SPLIT_SNAP_SAMPLES || (c + n - i) % n <= SPLIT_SNAP_SAMPLES
+        })
     };
     let mut runs = Vec::new();
     // Start scanning somewhere that cannot be inside a straight run, so
@@ -668,8 +674,7 @@ fn detect_straight_runs(
                     start -= 1;
                 }
                 let mut end = j as i64;
-                while end - (j as i64) < RUN_EXTEND_MAX_SAMPLES as i64
-                    && end - start < n as i64 - 1
+                while end - (j as i64) < RUN_EXTEND_MAX_SAMPLES as i64 && end - start < n as i64 - 1
                 {
                     let next = (end + 1).rem_euclid(n as i64) as usize;
                     let mut candidate = ext.clone();
@@ -703,7 +708,59 @@ fn detect_straight_runs(
         consumed += (j - i).max(1);
         i = j.max(i + 1);
     }
-    runs
+
+    // A genuine straight in a glyph is axis-aligned (stems, crossbars,
+    // serif flats), terminated by a corner (v/x/z diagonals), or chained
+    // through adjacent runs to one that is (a Y arm whose edge meets its
+    // serif bracket). A diagonal run blending smoothly into curves at
+    // both ends with no such anchor is a flat spot inside a deliberate
+    // curve (the spine of a 2) and must stay part of the curve.
+    let cyc = |a: usize, b: usize| {
+        let d = (a + n - b) % n;
+        d.min(n - d)
+    };
+    let max_off = RUN_AXIS_MAX_DEG.to_radians().tan();
+    let mut keep: Vec<bool> = runs
+        .iter()
+        .map(|&(s, e)| {
+            let a = sm[s];
+            let b = sm[e];
+            let (dx, dy) = ((b.0 - a.0).abs(), (b.1 - a.1).abs());
+            let dir_ok = (dx > dy && dy <= dx * max_off) || (dy > dx && dx <= dy * max_off);
+            dir_ok
+                || corners.iter().any(|&c| {
+                    cyc(s, c) <= 2 * SPLIT_SNAP_SAMPLES || cyc(e, c) <= 2 * SPLIT_SNAP_SAMPLES
+                })
+        })
+        .collect();
+    // Propagate anchoring through endpoint-adjacent runs (line chains).
+    loop {
+        let mut changed = false;
+        for idx in 0..runs.len() {
+            if keep[idx] {
+                continue;
+            }
+            let (s, e) = runs[idx];
+            let linked = runs.iter().enumerate().any(|(k, &(s2, e2))| {
+                k != idx
+                    && keep[k]
+                    && [cyc(s, s2), cyc(s, e2), cyc(e, s2), cyc(e, e2)]
+                        .into_iter()
+                        .any(|d| d <= SPLIT_SNAP_SAMPLES)
+            });
+            if linked {
+                keep[idx] = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    runs.into_iter()
+        .zip(keep)
+        .filter_map(|(r, k)| k.then_some(r))
+        .collect()
 }
 
 /// Per-vertex turn angles (radians) of a closed polyline.
@@ -780,8 +837,7 @@ fn find_extrema(sm: &[(f64, f64)], start: usize, len: usize, n: usize) -> Vec<Sp
                         // the boundary cut the scan short.
                         true
                     };
-                    if side_ok(&mut (0..candidate).rev()) && side_ok(&mut ((candidate + 1)..len))
-                    {
+                    if side_ok(&mut (0..candidate).rev()) && side_ok(&mut ((candidate + 1)..len)) {
                         // Localize the extremum by fitting a parabola to
                         // the coordinate over a window: robust against
                         // noise on locally flat extremes, and centers the
@@ -853,7 +909,7 @@ fn find_inflections(turns: &[f64], start: usize, len: usize, n: usize) -> Vec<Sp
                     .iter()
                     .any(|&v| v.abs() >= threshold && v.signum() == kappa[k].signum());
             let fwd_end = (k + 1 + INFLECTION_REACH).min(len - 1).min(interior_hi);
-            let reach_fwd = k + 1 <= fwd_end
+            let reach_fwd = k < fwd_end
                 && kappa[k + 1..=fwd_end]
                     .iter()
                     .any(|&v| v.abs() >= threshold && v.signum() == kappa[k + 1].signum());
@@ -928,13 +984,14 @@ fn fit_split_at_inflection(
             return Some(([line_seg(samples[0], samples[k]), right_seg], [true, false]));
         }
     }
-    if n - 1 - k < min_piece
-        && chord_deviation_pts(&samples[k..]) <= SHORT_STRAIGHT_MAX_DEVIATION
-    {
+    if n - 1 - k < min_piece && chord_deviation_pts(&samples[k..]) <= SHORT_STRAIGHT_MAX_DEVIATION {
         let line_dir = (samples[n - 1] - samples[k]).normalize();
         let (left_seg, left_err) = constrained_cubic_fit(&samples[..=k], u0, -line_dir);
         if left_err <= tol {
-            return Some(([left_seg, line_seg(samples[k], samples[n - 1])], [false, true]));
+            return Some((
+                [left_seg, line_seg(samples[k], samples[n - 1])],
+                [false, true],
+            ));
         }
     }
 
@@ -1049,20 +1106,19 @@ fn constrained_cubic_fit(samples: &[Point], u0: Vec2, u1: Vec2) -> ([Point; 4], 
         *t /= total;
     }
 
-    let bez =
-        |a: f64, b: f64, t: f64| -> Point {
-            let mt = 1.0 - t;
-            let b0 = mt * mt * mt;
-            let b1 = 3.0 * mt * mt * t;
-            let b2 = 3.0 * mt * t * t;
-            let b3 = t * t * t;
-            let p1 = p0 + u0 * a;
-            let p2 = p3 + u1 * b;
-            Point::new(
-                b0 * p0.x + b1 * p1.x + b2 * p2.x + b3 * p3.x,
-                b0 * p0.y + b1 * p1.y + b2 * p2.y + b3 * p3.y,
-            )
-        };
+    let bez = |a: f64, b: f64, t: f64| -> Point {
+        let mt = 1.0 - t;
+        let b0 = mt * mt * mt;
+        let b1 = 3.0 * mt * mt * t;
+        let b2 = 3.0 * mt * t * t;
+        let b3 = t * t * t;
+        let p1 = p0 + u0 * a;
+        let p2 = p3 + u1 * b;
+        Point::new(
+            b0 * p0.x + b1 * p1.x + b2 * p2.x + b3 * p3.x,
+            b0 * p0.y + b1 * p1.y + b2 * p2.y + b3 * p3.y,
+        )
+    };
 
     let mut alpha = chord / 3.0;
     let mut beta = chord / 3.0;
@@ -1139,10 +1195,7 @@ impl PolylineSource<'_> {
         let frac = x - i as f64;
         let p0 = self.pts[i];
         let p1 = self.pts[i + 1];
-        let pos = Point::new(
-            p0.x + frac * (p1.x - p0.x),
-            p0.y + frac * (p1.y - p0.y),
-        );
+        let pos = Point::new(p0.x + frac * (p1.x - p0.x), p0.y + frac * (p1.y - p0.y));
         // Tangent from a wider window for stability.
         let a = i.saturating_sub(1);
         let b = (i + 2).min(n - 1);
@@ -1263,7 +1316,11 @@ fn fit_sections(
                 for (k, seg) in pair.iter().enumerate() {
                     segs.push(*seg);
                     is_line.push(pair_lines[k]);
-                    joint_kind.push(if k == 0 { a.kind } else { SplitKind::Inflection });
+                    joint_kind.push(if k == 0 {
+                        a.kind
+                    } else {
+                        SplitKind::Inflection
+                    });
                 }
             } else {
                 let fitted = fit_open_samples(&samples, accuracy);
@@ -1281,7 +1338,11 @@ fn fit_sections(
                     segs.push(*seg);
                     is_line.push(false);
                     // Interior joints created by the fitter are plain smooth.
-                    joint_kind.push(if k == 0 { a.kind } else { SplitKind::Inflection });
+                    joint_kind.push(if k == 0 {
+                        a.kind
+                    } else {
+                        SplitKind::Inflection
+                    });
                 }
             }
         }
@@ -1577,7 +1638,10 @@ mod tests {
             .iter()
             .filter(|el| matches!(el, PathEl::LineTo(..)))
             .count();
-        assert_eq!(lines, 4, "rounded rect should have exactly 4 straight sides");
+        assert_eq!(
+            lines, 4,
+            "rounded rect should have exactly 4 straight sides"
+        );
     }
 }
 
@@ -1594,7 +1658,12 @@ mod fit_isolation_tests {
             })
             .collect();
         let segs = fit_open_samples(&samples, 1.5);
-        assert_eq!(segs.len(), 1, "quarter circle should fit one cubic, got {}", segs.len());
+        assert_eq!(
+            segs.len(),
+            1,
+            "quarter circle should fit one cubic, got {}",
+            segs.len()
+        );
     }
 }
 
@@ -1614,6 +1683,11 @@ mod ref_cubic_fit_test {
         );
         let samples: Vec<Point> = (0..=400).map(|i| c.eval(i as f64 / 400.0)).collect();
         let segs = fit_open_samples(&samples, 1.5);
-        assert_eq!(segs.len(), 1, "reference quadrant should fit one cubic, got {}", segs.len());
+        assert_eq!(
+            segs.len(),
+            1,
+            "reference quadrant should fit one cubic, got {}",
+            segs.len()
+        );
     }
 }

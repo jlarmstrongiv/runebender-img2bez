@@ -1,3 +1,6 @@
+// Copyright 2026 the img2bez Authors
+// SPDX-License-Identifier: MIT
+
 use std::path::Path;
 
 use image::{GrayImage, ImageReader};
@@ -42,7 +45,6 @@ pub fn binarize(
     threshold: u8,
     config: &TracingConfig,
 ) -> Result<GrayImage, TraceError> {
-
     // BinaryInverted: pixels BELOW the threshold become 255 (foreground).
     // This matches the convention that dark pixels in scanned glyph images
     // are the glyph body (foreground) and light pixels are background.

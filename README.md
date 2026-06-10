@@ -161,43 +161,15 @@ detected automatically and routed through the legacy binary pipeline
 
 ## Tracing quality
 
-Structural scores from the autoresearch stress gate (clean renders of the
-reference font, traced and compared against the reference UFO outlines:
-point count and placement, line/curve structure, H/V handles, matched
-reference points). Updated 2026-06-09.
-
-| Glyph | Score | Structure (trace vs reference) | Matched ref points |
-|-------|-------|-------------------------------|--------------------|
-| o | 1.000 | 8c+0l vs 8c+0l | 8/8 |
-| O | 1.000 | 8c+0l vs 8c+0l | 8/8 |
-| w | 0.993 | 1c+27l vs 0c+28l | 28/28 |
-| v | 0.984 | 0c+15l vs 0c+16l | 16/16 |
-| q | 0.975 | 8c+11l vs 8c+11l | 19/19 |
-| a | 0.968 | 13c+14l vs 12c+15l | 26/27 |
-| c | 0.963 | 8c+8l vs 8c+8l | 16/16 |
-| e | 0.954 | 8c+9l vs 8c+10l | 17/18 |
-| g | 0.950 | 12c+11l vs 12c+12l | 23/24 |
-| G | 0.950 | 11c+15l vs 8c+18l | 26/26 |
-| 3 | 0.946 | 14c+12l vs 12c+14l | 25/26 |
-| s | 0.943 | 13c+10l vs 12c+10l | 19/22 |
-| d | 0.939 | 10c+9l vs 8c+11l | 19/19 |
-| p | 0.939 | 10c+9l vs 8c+11l | 19/19 |
-| u | 0.936 | 5c+14l vs 4c+15l | 18/19 |
-| R | 0.933 | 8c+19l vs 6c+20l | 24/26 |
-| b | 0.925 | 11c+9l vs 8c+11l | 19/19 |
-| B | 0.915 | 10c+15l vs 8c+16l | 21/24 |
-| 0 | 0.915 | 8c+1l vs 8c+0l | 7/8 |
-| Q | 0.913 | 13c+11l vs 10c+14l | 24/24 |
-| C | 0.908 | 10c+8l vs 8c+8l | 16/16 |
-| n | 0.906 | 5c+15l vs 4c+15l | 15/19 |
-| 8 | 0.905 | 20c+0l vs 16c+2l | 18/18 |
-| m | 0.891 | 12c+18l vs 8c+21l | 26/29 |
+The autoresearch stress gate traces clean renders of a reference font and
+compares the result against the original UFO outlines: point count and
+placement, line/curve structure, H/V handles, and matched reference
+points. Across basic Latin (a-z, A-Z, 0-9) the mean structural score is
+**0.955**, with 10 glyphs reproducing their reference exactly (score
+1.000) and 61/62 passing the stress gate. Per-glyph structure details are
+in [docs/quality.md](docs/quality.md). Updated 2026-06-10.
 
 ### Full basic Latin sweep
-
-All of a–z, A–Z, 0–9 traced individually against the reference UFO
-(2026-06-09). Mean **0.955**, 10 glyphs at a perfect 1.000; 61/62 pass
-the stress gate ("2" is a marginal point-count fail).
 
 | Glyph | Score | Glyph | Score | Glyph | Score | Glyph | Score |
 |-------|-------|-------|-------|-------|-------|-------|-------|
@@ -218,14 +190,6 @@ the stress gate ("2" is a marginal point-count fail).
 | f | 0.984 | W | 0.955 | 5 | 0.934 |  |  |
 | v | 0.984 | e | 0.954 | l | 0.934 |  |  |
 
-
-Mean over the core a/c/e/g/s/v/R/B/n/o sweep: **0.952** (legacy
-pipeline: 0.878). Regenerate any row with:
-
-```bash
-./render-specimen.sh --no-build --no-open --text "o" -w /tmp/sweep-o
-grep stress_ /tmp/sweep-o/structural_summary.txt
-```
 
 ## Features
 
@@ -320,17 +284,9 @@ Dependencies are installed from `autoresearch/requirements.txt`, including
 ### Current baseline
 
 Reference font: **Virtua Grotesk Regular** (`autoresearch/reference.ufo` →
-symlink to `~/GH/repos/virtua-grotesk/sources/VirtuaGrotesk-Regular.ufo`)
-
-Glyphs tested: A–Z + a–z (52 glyphs, all with real hand-drawn outlines)
-
-| Metric | Baseline |
-|--------|----------|
-| mean_iou | 90.39% |
-| mean_score | 0.804 |
-| glyphs_ok | 51/52 |
-
-Established on commit `82acffa` (2026-03-20). Results logged to
+symlink to a local UFO source, gitignored). Current per-glyph quality is
+tracked in the [Tracing quality](#tracing-quality) section above and in
+[docs/quality.md](docs/quality.md); results are logged to
 `autoresearch/results.tsv` (gitignored).
 
 ### Switching reference fonts

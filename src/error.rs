@@ -1,3 +1,6 @@
+// Copyright 2026 the img2bez Authors
+// SPDX-License-Identifier: MIT
+
 //! Error types for the tracing pipeline.
 //!
 //! Each stage of the pipeline (image loading, contour extraction, path

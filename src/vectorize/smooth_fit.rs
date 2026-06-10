@@ -1,3 +1,6 @@
+// Copyright 2026 the img2bez Authors
+// SPDX-License-Identifier: MIT
+
 //! Smooth-only curve fitting: all on-curve points at extrema with H/V handles.
 //!
 //! Every on-curve point sits at a local x or y extremum of the outline (or at
@@ -214,8 +217,7 @@ fn find_inflections(points: &[Point]) -> Vec<usize> {
     let mut last_nonzero_sign: Option<f64> = None;
     let mut last_nonzero_idx: usize = 0;
 
-    for i in 0..n {
-        let ci = crosses[i];
+    for (i, &ci) in crosses.iter().enumerate() {
         if ci.abs() < 1e-6 {
             continue; // skip zero/near-zero (straight section)
         }

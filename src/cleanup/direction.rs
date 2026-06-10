@@ -1,3 +1,6 @@
+// Copyright 2026 the img2bez Authors
+// SPDX-License-Identifier: MIT
+
 //! Contour winding direction correction.
 //!
 //! Ensures outer contours wind CCW and counters (holes) wind CW,

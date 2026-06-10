@@ -1,9 +1,0 @@
-glyph	status	score	contours	oncurves	segments	line_mix	hv	ref_oncurves_matched	traced_unmatched	mean_ref_distance	note
-ampersand	ok	0.880	3/3	34/35	22c+12l/16c+19l	0.810	0.909	27/35	12	12.142	
-a	ok	0.813	2/2	24/27	16c+8l/12c+15l	0.778	0.844	18/27	9	17.395	
-e	ok	0.808	2/2	16/18	11c+5l/8c+10l	0.757	0.909	11/18	8	14.185	
-s	ok	0.807	1/1	21/22	16c+5l/12c+10l	0.784	0.875	12/22	9	36.472	
-R	ok	0.927	2/2	27/26	7c+20l/6c+20l	0.972	1.000	20/26	8	9.217	
-O	ok	0.938	2/2	8/8	8c+0l/8c+0l	1.000	1.000	6/8	2	16.933	
-S	ok	0.800	1/1	21/20	15c+6l/12c+8l	0.886	0.800	10/20	12	37.092	
-n	ok	0.880	1/1	19/19	6c+13l/4c+15l	0.895	0.833	14/19	6	11.192	

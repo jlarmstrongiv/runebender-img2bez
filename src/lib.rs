@@ -1,3 +1,6 @@
+// Copyright 2026 the img2bez Authors
+// SPDX-License-Identifier: MIT
+
 //! img2bez: bitmap image → font-ready bezier contours.
 //!
 //! Traces bitmap glyphs into clean cubic bezier paths
@@ -495,6 +498,22 @@ fn count_points(paths: &[BezPath]) -> (usize, usize) {
     (on, off)
 }
 
+/// Convenience: trace and write directly into a UFO.
+#[cfg(feature = "ufo")]
+pub fn trace_into_ufo(
+    image_path: &Path,
+    glyph_name: &str,
+    ufo_path: &Path,
+    config: &TracingConfig,
+) -> Result<(), TraceError> {
+    let result = trace(image_path, config)?;
+    let glyph = ufo::to_glyph(glyph_name, &result, config)?;
+    let mut font = norad::Font::load(ufo_path)?;
+    font.default_layer_mut().insert_glyph(glyph);
+    font.save(ufo_path)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -514,7 +533,7 @@ mod tests {
             target_height: 100.0,
             ..TracingConfig::default()
         };
-        let paths = vectorize::trace(&img, &config);
+        let paths = vectorize::trace_with_diagnostics(&img, &config).0;
         assert_eq!(paths.len(), 1, "Expected 1 contour, got {}", paths.len());
         let elements = paths[0].elements();
         assert!(!elements.is_empty(), "Path should not be empty");
@@ -527,20 +546,4 @@ mod tests {
             "Last element should be ClosePath"
         );
     }
-}
-
-/// Convenience: trace and write directly into a UFO.
-#[cfg(feature = "ufo")]
-pub fn trace_into_ufo(
-    image_path: &Path,
-    glyph_name: &str,
-    ufo_path: &Path,
-    config: &TracingConfig,
-) -> Result<(), TraceError> {
-    let result = trace(image_path, config)?;
-    let glyph = ufo::to_glyph(glyph_name, &result, config)?;
-    let mut font = norad::Font::load(ufo_path)?;
-    font.default_layer_mut().insert_glyph(glyph);
-    font.save(ufo_path)?;
-    Ok(())
 }

@@ -1,3 +1,6 @@
+// Copyright 2026 the img2bez Authors
+// SPDX-License-Identifier: MIT
+
 //! CLI entry point for the img2bez bitmap-to-vector tracer.
 //!
 //! Reads a bitmap image, traces it to cubic bezier contours, and inserts

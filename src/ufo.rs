@@ -1,3 +1,6 @@
+// Copyright 2026 the img2bez Authors
+// SPDX-License-Identifier: MIT
+
 //! Convert traced bezier paths to UFO glyph format.
 
 use kurbo::{BezPath, PathEl};

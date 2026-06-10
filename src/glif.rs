@@ -1,3 +1,6 @@
+// Copyright 2026 the img2bez Authors
+// SPDX-License-Identifier: MIT
+
 //! Browser-safe GLIF serialization for traced glyph outlines.
 //!
 //! This module deliberately does not depend on `norad`, so applications can

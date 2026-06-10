@@ -7,6 +7,17 @@ authors = ["Eli Heuer <elih@protonmail.com>"]
 description = "Trace bitmap glyph images to bezier contours and insert them directly into UFO font sources"
 repository = "https://github.com/eliheuer/img2bez"
 license = "MIT"
+readme = "README.md"
+keywords = ["font", "bezier", "tracing", "ufo", "vectorization"]
+categories = ["graphics", "rendering::data-formats"]
+exclude = [
+    "autoresearch/",
+    "docs/",
+    "test.ufo/",
+    "test.sh",
+    "render-specimen.sh",
+    ".github/",
+]
 
 [[bin]]
 name = "img2bez"

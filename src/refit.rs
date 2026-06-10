@@ -1,3 +1,6 @@
+// Copyright 2026 the img2bez Authors
+// SPDX-License-Identifier: MIT
+
 //! Refit existing bezier outlines onto a raster image.
 //!
 //! Given existing outlines (e.g. from a regular-weight master) and a
@@ -400,7 +403,7 @@ fn ray_segment_intersection(
     let s = (direction.x * v.y - direction.y * v.x) / det;
     let t = (u.x * v.y - u.y * v.x) / det;
 
-    if t >= 0.0 && s >= 0.0 && s <= 1.0 {
+    if t >= 0.0 && (0.0..=1.0).contains(&s) {
         Some((t, s))
     } else {
         None

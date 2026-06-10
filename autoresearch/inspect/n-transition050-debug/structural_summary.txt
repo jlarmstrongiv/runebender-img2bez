@@ -1,5 +1,0 @@
-mean_structural_score: 0.906
-glyphs_ok: 1
-glyphs_failed: 0
-
-n: score=0.906 oncurves=20/19 segments=5c+15l/4c+15l hv=0.900 matched=15/19

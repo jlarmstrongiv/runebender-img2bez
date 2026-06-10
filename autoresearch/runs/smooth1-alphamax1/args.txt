@@ -1,1 +1,0 @@
---smooth 1 --alphamax 1.0

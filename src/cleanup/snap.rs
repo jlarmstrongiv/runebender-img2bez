@@ -1,3 +1,6 @@
+// Copyright 2026 the img2bez Authors
+// SPDX-License-Identifier: MIT
+
 //! Grid snapping and H/V handle correction.
 //!
 //! Snaps coordinates to a grid and corrects bezier handles

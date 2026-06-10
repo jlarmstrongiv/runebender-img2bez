@@ -1,3 +1,6 @@
+// Copyright 2026 the img2bez Authors
+// SPDX-License-Identifier: MIT
+
 //! Vectorization pipelines: bitmap → bezier contours.
 //!
 //! Default (sub-pixel, for anti-aliased sources):
@@ -14,11 +17,11 @@
 //! 4. Alpha-based corner detection and Bezier curve generation
 
 pub mod curve;
-pub mod subpixel;
-pub mod typefit;
 pub mod decompose;
 pub mod polygon;
 pub mod smooth_fit;
+pub mod subpixel;
+pub mod typefit;
 
 use image::GrayImage;
 use kurbo::{Affine, BezPath, Vec2};
@@ -31,11 +34,6 @@ use crate::config::TracingConfig;
 /// Fraction of image dimensions a contour's bounding box must span to be
 /// classified as an image-frame artifact and discarded.
 const FRAME_CONTOUR_THRESHOLD: f64 = 0.9;
-
-/// Run the full vectorization pipeline: binary image → font-unit BezPaths.
-pub fn trace(gray: &GrayImage, config: &TracingConfig) -> Vec<BezPath> {
-    trace_with_diagnostics(gray, config).0
-}
 
 /// Sub-pixel pipeline: grayscale iso-contours → type-quality BezPaths.
 ///

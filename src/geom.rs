@@ -1,3 +1,6 @@
+// Copyright 2026 the img2bez Authors
+// SPDX-License-Identifier: MIT
+
 //! Shared geometry utilities.
 
 use kurbo::{BezPath, PathEl, Point};

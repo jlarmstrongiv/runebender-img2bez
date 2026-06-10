@@ -1,3 +1,6 @@
+// Copyright 2026 the img2bez Authors
+// SPDX-License-Identifier: MIT
+
 //! Reference-comparison evaluation for traced glyph quality.
 //!
 //! Compares a traced output against a hand-drawn reference `.glif` file

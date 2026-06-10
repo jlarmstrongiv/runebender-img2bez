@@ -1,3 +1,6 @@
+// Copyright 2026 the img2bez Authors
+// SPDX-License-Identifier: MIT
+
 //! Optimal polygon approximation via dynamic programming.
 //!
 //! Given a closed pixel-edge contour, finds the polygon with the fewest

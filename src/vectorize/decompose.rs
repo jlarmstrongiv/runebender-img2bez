@@ -1,3 +1,6 @@
+// Copyright 2026 the img2bez Authors
+// SPDX-License-Identifier: MIT
+
 //! Pixel-edge contour extraction on the dual grid.
 //!
 //! Contours are traced on the pixel-corner grid (between pixels) rather

@@ -1,3 +1,6 @@
+// Copyright 2026 the img2bez Authors
+// SPDX-License-Identifier: MIT
+
 //! Raster rendering of traced BezPaths for visual comparison.
 //!
 //! Converts kurbo BezPaths back to pixels via tiny-skia and produces

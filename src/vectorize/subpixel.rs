@@ -1,3 +1,6 @@
+// Copyright 2026 the img2bez Authors
+// SPDX-License-Identifier: MIT
+
 //! Sub-pixel boundary extraction from grayscale images.
 //!
 //! Marching squares at the threshold iso-level, with linear interpolation
@@ -272,9 +275,7 @@ mod tests {
     #[test]
     fn rectangle_touching_border_is_closed() {
         // Ink rectangle flush with the image border must still close.
-        let img = GrayImage::from_fn(20, 20, |x, _y| {
-            if x < 10 { Luma([0]) } else { Luma([255]) }
-        });
+        let img = GrayImage::from_fn(20, 20, |x, _y| if x < 10 { Luma([0]) } else { Luma([255]) });
         let contours = extract_iso_contours(&img, 127, false, 4.0);
         assert_eq!(contours.len(), 1);
         assert!(contours[0].points.len() >= 8);
@@ -285,7 +286,11 @@ mod tests {
         // Ring: ink between r=8 and r=16.
         let img = GrayImage::from_fn(64, 64, |x, y| {
             let d = ((x as f64 - 32.0).powi(2) + (y as f64 - 32.0).powi(2)).sqrt();
-            if d > 8.0 && d < 16.0 { Luma([0]) } else { Luma([255]) }
+            if d > 8.0 && d < 16.0 {
+                Luma([0])
+            } else {
+                Luma([255])
+            }
         });
         let contours = extract_iso_contours(&img, 127, false, 16.0);
         assert_eq!(contours.len(), 2, "expected outer + hole contours");

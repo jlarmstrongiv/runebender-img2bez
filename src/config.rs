@@ -1,3 +1,6 @@
+// Copyright 2026 the img2bez Authors
+// SPDX-License-Identifier: MIT
+
 /// All tracing parameters in one struct.
 ///
 /// Use `TracingConfig::default()` for sensible defaults,

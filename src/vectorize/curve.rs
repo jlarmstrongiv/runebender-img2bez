@@ -1,3 +1,6 @@
+// Copyright 2026 the img2bez Authors
+// SPDX-License-Identifier: MIT
+
 //! Corner and extrema detection with minimal Bezier curve fitting from an optimal polygon.
 //!
 //! Splits the polygon at both corners (via alpha parameter) and extrema
@@ -435,11 +438,6 @@ fn find_segment_extrema(
 ///    `split_long_curve_sections()`).
 /// 6. **Pass 2: emit** — lines become `LineTo`, curves get a single cubic
 ///    fit via `fit_single_cubic()`, then H/V snap + collinear merge.
-pub fn polygon_to_bezpath(poly: &Polygon, params: &CurveParams) -> BezPath {
-    polygon_to_bezpath_with_diagnostics(poly, params).0
-}
-
-/// Convert a polygon to a BezPath and report post-fit validation counters.
 pub fn polygon_to_bezpath_with_diagnostics(
     poly: &Polygon,
     params: &CurveParams,
@@ -508,7 +506,7 @@ pub fn polygon_to_bezpath_with_diagnostics(
             continue;
         }
         let near_accepted = accepted.iter().any(|&c| {
-            let d = if j > c { j - c } else { c - j };
+            let d = j.abs_diff(c);
             let cyclic = d.min(m - d);
             cyclic <= CORNER_NEIGHBOR_READMIT_VERTICES
                 && tuple_distance(v[j], v[c]) <= CORNER_NEIGHBOR_READMIT_DIST
@@ -1076,9 +1074,9 @@ fn build_split_points(
         }
         let mut best_idx = 0usize;
         let mut best_dev = 0.0_f64;
-        for k in 1..n - 1 {
-            let ex = segment[k].0 - p0.0;
-            let ey = segment[k].1 - p0.1;
+        for (k, &(sx, sy)) in segment.iter().enumerate().take(n - 1).skip(1) {
+            let ex = sx - p0.0;
+            let ey = sy - p0.1;
             let dev = (ex * dy - ey * dx).abs() / len;
             if dev > best_dev {
                 best_dev = dev;
@@ -1684,6 +1682,7 @@ struct CubicCandidate {
     err: f64,
 }
 
+#[allow(clippy::too_many_arguments)] // legacy fitting API, kept stable
 fn fit_cubic_candidate(
     p0: Point,
     u0: Point,
@@ -1827,8 +1826,7 @@ fn diagonal_candidate_reason(
     }
 
     let local_oversnap_gain = !visible_oversnap_allowed
-        && chord >= DIAGONAL_TANGENT_LOCAL_MIN_CHORD
-        && chord <= DIAGONAL_TANGENT_LOCAL_MAX_CHORD
+        && (DIAGONAL_TANGENT_LOCAL_MIN_CHORD..=DIAGONAL_TANGENT_LOCAL_MAX_CHORD).contains(&chord)
         && snapped_err >= DIAGONAL_TANGENT_LOCAL_SNAPPED_ERR
         && snapped_err - candidate_err >= DIAGONAL_TANGENT_LOCAL_GAIN
         && candidate_err <= DIAGONAL_TANGENT_LOCAL_MAX_ERR;
@@ -1876,6 +1874,7 @@ fn fit_validated_cubic_section_with_tangents(
     )
 }
 
+#[allow(clippy::too_many_arguments)] // legacy fitting API, kept stable
 fn fit_validated_cubic_section_with_tangent_candidates(
     points: &[(f64, f64)],
     raw_points: &[(f64, f64)],
@@ -2131,10 +2130,10 @@ fn meaningful_extrema(start: f64, end: f64, value: f64, chord: f64) -> bool {
     prominence >= EXTREMA_PROMINENCE_ABS.max(chord * EXTREMA_PROMINENCE_REL)
 }
 
-fn split_cubic_segment(
-    segment: (Point, Point, Point, Point),
-    t: f64,
-) -> ((Point, Point, Point, Point), (Point, Point, Point, Point)) {
+/// Control points of a single cubic segment.
+type CubicSegment = (Point, Point, Point, Point);
+
+fn split_cubic_segment(segment: CubicSegment, t: f64) -> (CubicSegment, CubicSegment) {
     let (p0, p1, p2, p3) = segment;
     let p01 = lerp_point(p0, p1, t);
     let p12 = lerp_point(p1, p2, t);
@@ -3691,7 +3690,7 @@ fn filter_weak_transitions(
             // is the cut's corner cluster) even when its flat sits at a
             // bbox extreme. Overshoot flats never have corners nearby.
             let near_corner = corner_set.iter().any(|&c| {
-                let d = if j > c { j - c } else { c - j };
+                let d = j.abs_diff(c);
                 d.min(m - d) <= CORNER_NEIGHBOR_READMIT_VERTICES
             });
             if near_corner {
@@ -3720,16 +3719,15 @@ fn filter_weak_transitions(
 ///
 /// Returns the chord length of the longest prefix that stays within
 /// TRANSITION_STRAIGHT_TOLERANCE of a straight line, plus its points.
-fn straight_probe(
-    v: &[(f64, f64)],
-    j: usize,
-    m: usize,
-    forward: bool,
-) -> (f64, Vec<(f64, f64)>) {
+fn straight_probe(v: &[(f64, f64)], j: usize, m: usize, forward: bool) -> (f64, Vec<(f64, f64)>) {
     let mut pts = vec![v[j]];
     let mut i = j;
     loop {
-        let next = if forward { (i + 1) % m } else { (i + m - 1) % m };
+        let next = if forward {
+            (i + 1) % m
+        } else {
+            (i + m - 1) % m
+        };
         if next == j {
             break;
         }
@@ -3776,7 +3774,6 @@ fn is_overshoot_flat(run: &[(f64, f64)], contour: &[(f64, f64)]) -> bool {
         false
     }
 }
-
 
 /// Estimate the unit tangent direction at one end of a smoothed polygon section.
 ///
@@ -4084,7 +4081,7 @@ mod tests {
             vertices: vec![(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)],
             sign: 1,
         };
-        let path = polygon_to_bezpath(&poly, &CurveParams::default());
+        let path = polygon_to_bezpath_with_diagnostics(&poly, &CurveParams::default()).0;
         for el in path.elements() {
             match el {
                 PathEl::MoveTo(_) | PathEl::LineTo(_) | PathEl::ClosePath => {}
@@ -4101,7 +4098,7 @@ mod tests {
             vertices: vec![(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)],
             sign: 1,
         };
-        let path = polygon_to_bezpath(&poly, &CurveParams::default());
+        let path = polygon_to_bezpath_with_diagnostics(&poly, &CurveParams::default()).0;
         let elements = path.elements();
         assert!(!elements.is_empty(), "Path should not be empty");
         assert!(
@@ -4128,7 +4125,7 @@ mod tests {
             })
             .collect();
         let poly = Polygon { vertices, sign: 1 };
-        let path = polygon_to_bezpath(&poly, &CurveParams::default());
+        let path = polygon_to_bezpath_with_diagnostics(&poly, &CurveParams::default()).0;
         let has_curve = path
             .elements()
             .iter()

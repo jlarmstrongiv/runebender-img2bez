@@ -1,3 +1,6 @@
+// Copyright 2026 the img2bez Authors
+// SPDX-License-Identifier: MIT
+
 //! Chamfer insertion at line-line corners.
 //!
 //! Replaces sharp corners with 45-degree bevels, which is

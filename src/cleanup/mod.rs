@@ -1,3 +1,6 @@
+// Copyright 2026 the img2bez Authors
+// SPDX-License-Identifier: MIT
+
 //! Post-processing pipeline for traced bezier contours.
 //!
 //! With extrema-based splitting in the curve fitting stage, most
