@@ -1,5 +1,5 @@
 // Copyright 2026 the img2bez Authors
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Raster rendering of traced BezPaths for visual comparison.
 //!
