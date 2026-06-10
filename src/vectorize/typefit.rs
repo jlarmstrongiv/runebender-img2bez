@@ -3,23 +3,34 @@
 
 //! Type-design-quality curve fitting from sub-pixel boundaries.
 //!
-//! Implements the structure a type designer would draw (after
-//! ohnotype.co/blog/drawing-vectors):
+//! Produces the outline structure a type designer would draw (after
+//! ohnotype.co/blog/drawing-vectors): on-curve points only at structural
+//! features, handles axis-aligned at extrema, straights as line segments,
+//! and smooth joins harmonized toward G2 continuity.
 //!
-//! 1. Resample the sub-pixel boundary at ~1px arc-length spacing and
-//!    smooth it lightly (the marching-squares polyline is already accurate
-//!    to ~0.1px, so a small Gaussian removes sampling jitter without
-//!    distorting features).
-//! 2. Detect structure from curvature: corners (turn concentrated over a
-//!    few px), straight runs (sub-pixel collinearity), tangent points at
-//!    straight-run ends, x/y extrema, and inflections.
-//! 3. Place on-curve points exactly at those features; nowhere else.
-//! 4. Fit each curved piece with kurbo's near-optimal cubic fitting
-//!    (`fit_to_bezpath_opt`), which yields the minimum number of segments
-//!    for the requested accuracy.
-//! 5. Enforce G1 at smooth joins (axis-aligned handles at extrema, line
-//!    direction at tangent points), then harmonize on-curve points for G2
-//!    (equal curvature across the join, the Glyphs/FontLab rule).
+//! `trace_contour` is the entry point. It runs five stages, and the rest
+//! of the file is organized in the same order:
+//!
+//! 1. **Resample and smooth.** Resample the boundary at ~1px arc-length
+//!    spacing (`resample_closed`) and smooth it (`gaussian_smooth_closed`).
+//!    The marching-squares input is accurate to ~0.1px, so a small
+//!    Gaussian removes sampling jitter without distorting features; noisy
+//!    sources escalate the sigma adaptively.
+//! 2. **Detect features from curvature.** Corners (`detect_corners`),
+//!    straight runs (`detect_straight_runs`), x/y extrema
+//!    (`find_extrema`), and inflections (`find_inflections`).
+//! 3. **Assemble splits.** Merge the features into one sorted list of
+//!    split points (in `trace_contour` itself). These become exactly the
+//!    on-curve points of the outline — nothing else does.
+//! 4. **Fit sections.** Each piece between adjacent splits becomes a line
+//!    or a single cubic with tangent directions fixed by the splits'
+//!    kinds (`fit_sections`, `constrained_cubic_fit`), falling back to
+//!    kurbo subdivision only when one cubic cannot make the shape.
+//! 5. **Clean up and harmonize.** Merge collinear lines, reconstruct
+//!    corners that rasterization rounded off, clamp runaway handles on
+//!    tiny cubics, align handles across smooth joins (G1,
+//!    `smooth_joins`), and nudge on-curve points to the equal-curvature
+//!    position (G2, `harmonize` — the Glyphs/FontLab rule).
 
 use kurbo::{BezPath, ParamCurveFit, PathEl, Point, Vec2, fit_to_bezpath_opt};
 use std::ops::Range;
@@ -27,6 +38,8 @@ use std::ops::Range;
 use super::subpixel::SubpixelContour;
 
 // ── Tuning constants (units: source-image pixels / degrees) ─────────
+
+// Resampling and smoothing.
 
 /// Arc-length spacing of resampled boundary points.
 const SAMPLE_SPACING: f64 = 1.0;
@@ -45,6 +58,8 @@ const MAX_MEAN_ABS_TURN: f64 = 0.10;
 /// trusted; denser corners mean quantization stairs, not type features.
 const MIN_SAMPLES_PER_CORNER: usize = 30;
 
+// Corner detection.
+
 /// A vertex is a corner when the turn within +-1 sample exceeds this and
 /// also dominates the turn of the surrounding window (curvature impulse,
 /// not a tight smooth arc).
@@ -52,7 +67,9 @@ const CORNER_CENTRAL_TURN_DEG: f64 = 12.0;
 const CORNER_WINDOW: usize = 5;
 const CORNER_CONCENTRATION: f64 = 0.55;
 
-/// Straight runs: a run of samples is straight while its chord deviation
+// Straight-run detection.
+
+/// A run of samples is straight while its chord deviation
 /// stays under max(floor, slope * chord). An arc's deviation grows
 /// quadratically with chord length while a line's stays at the noise
 /// floor, so a linear envelope separates genuine flats from gentle curves
@@ -83,11 +100,15 @@ const RUN_AXIS_MAX_DEG: f64 = 20.0;
 const STRAIGHT_MIN_CHORD: f64 = 30.0;
 const STRAIGHT_MIN_CHORD_AT_CORNER: f64 = 7.0;
 
+// Split assembly.
+
 /// Snap straight-run ends and extrema onto existing splits closer than
 /// this many samples. Must cover the corner-rounding zone created by
 /// boundary smoothing (~±4 samples), where straight runs cannot start,
 /// or slivers of curve appear between corners and their adjacent lines.
 const SPLIT_SNAP_SAMPLES: usize = 8;
+
+// Extremum detection.
 
 /// Minimum prominence (px) for an x/y extremum to earn an on-curve point.
 const EXTREMUM_PROMINENCE: f64 = 1.0;
@@ -101,12 +122,16 @@ const EXTREMUM_STANDOFF: usize = 5;
 /// extremum precisely.
 const EXTREMUM_REFINE_WINDOW: usize = 14;
 
+// Section fitting.
+
 /// Accept a constrained single-cubic section fit when its max deviation
 /// is within this multiple of the base accuracy; otherwise fall back to
 /// kurbo subdivision.
 const CONSTRAINED_FIT_TOLERANCE_FACTOR: f64 = 1.8;
 
-/// Inflection detection: curvature must reach 1/INFLECTION_MAX_RADIUS on
+// Inflection detection.
+
+/// Curvature must reach 1/INFLECTION_MAX_RADIUS on
 /// both sides of the sign change within INFLECTION_REACH samples.
 /// Near-flat regions of super-elliptical bowls wobble around zero
 /// curvature; a genuine S-spine swings well past 1/150 on both sides.
@@ -121,6 +146,8 @@ const INFLECTION_BOUNDARY_MARGIN: usize = 12;
 /// Curvature smoothing sigma (samples) for inflection detection.
 const CURVATURE_SIGMA: f64 = 3.0;
 
+// Join smoothing and harmonization.
+
 /// Maximum angle between handle directions for a join to be treated as
 /// smooth (G1-aligned and harmonized).
 const SMOOTH_JOIN_MAX_DEG: f64 = 30.0;
@@ -132,6 +159,8 @@ const HARMONIZE_MAX_SHIFT: f64 = 2.0;
 /// of an axis snap to the axis — type convention keeps handles H/V
 /// wherever the shape allows.
 const FREE_DIR_AXIS_SNAP_DEG: f64 = 15.0;
+
+// Post-fit cleanup.
 
 /// A curve between two lines shorter than this chord (px) is a
 /// rasterization-rounded corner; reconstruct the sharp corner if the
@@ -194,11 +223,11 @@ pub fn trace_contour(contour: &SubpixelContour, accuracy: f64) -> BezPath {
     if n < 12 {
         return polyline_path(&contour.points);
     }
-    // Adaptive smoothing: escalate sigma until the boundary reads as
-    // clean type geometry. Anti-aliased renders need only the base sigma;
-    // stair-stepped or upscaled sources produce impossible corner
-    // densities (real glyphs have a corner every 50+ samples) and a
-    // noisy turn signal until smoothed at their quantization scale.
+    // Stage 1: adaptive smoothing — escalate sigma until the boundary
+    // reads as clean type geometry. Anti-aliased renders need only the
+    // base sigma; stair-stepped or upscaled sources produce impossible
+    // corner densities (real glyphs have a corner every 50+ samples) and
+    // a noisy turn signal until smoothed at their quantization scale.
     let mut sigma = SMOOTH_SIGMA;
     let mut sm = gaussian_smooth_closed(&resampled, sigma);
     let mut turns = vertex_turns(&sm);
@@ -213,8 +242,12 @@ pub fn trace_contour(contour: &SubpixelContour, accuracy: f64) -> BezPath {
         turns = vertex_turns(&sm);
         corners = detect_corners(&turns, n);
     }
+    // Stage 2 (continued): straight runs, given the corners.
     let runs = detect_straight_runs(&sm, &corners, n);
 
+    // Stage 3: assemble splits. Corners and run endpoints first; run
+    // endpoints snap onto nearby existing splits so corner-rounding
+    // zones don't produce slivers of curve next to a corner.
     let mut splits: Vec<Split> = corners
         .iter()
         .map(|&i| Split {
@@ -242,7 +275,7 @@ pub fn trace_contour(contour: &SubpixelContour, accuracy: f64) -> BezPath {
     splits.sort_by_key(|s| s.idx);
     splits.dedup_by_key(|s| s.idx);
 
-    // Extrema + inflections inside curved pieces.
+    // Stage 3 (continued): extrema + inflections inside curved pieces.
     let base = splits.clone();
     let mut extra: Vec<Split> = Vec::new();
     let pieces: Vec<(usize, usize)> = if base.is_empty() {
@@ -320,6 +353,7 @@ pub fn trace_contour(contour: &SubpixelContour, accuracy: f64) -> BezPath {
         return fit_samples_closed(&sm, accuracy);
     }
 
+    // Stage 4: fit, then stage 5: clean up and harmonize.
     let fitted = fit_sections(&sm, &splits, &line_sections, n, accuracy);
     let fitted = merge_collinear_lines(fitted);
     let fitted = collapse_corner_slivers(fitted);
@@ -329,146 +363,9 @@ pub fn trace_contour(contour: &SubpixelContour, accuracy: f64) -> BezPath {
     assemble(&fitted)
 }
 
-/// Clamp handle lengths on very short cubics (crotch fillets, corner
-/// rounds). Least-squares fitting on a dozen samples can return handles
-/// most of the chord long, overshooting the endpoints into a visible
-/// micro-bump; a clean fillet's handles stay near a third of the chord.
-fn tame_short_cubic_handles(mut c: FittedContour) -> FittedContour {
-    for (i, seg) in c.segs.iter_mut().enumerate() {
-        if c.is_line[i] {
-            continue;
-        }
-        let chord = (seg[3] - seg[0]).hypot();
-        if chord > SHORT_CUBIC_MAX_CHORD {
-            continue;
-        }
-        let max_len = chord * SHORT_CUBIC_MAX_HANDLE;
-        let h1 = seg[1] - seg[0];
-        if h1.hypot() > max_len {
-            seg[1] = seg[0] + h1 * (max_len / h1.hypot());
-        }
-        let h2 = seg[2] - seg[3];
-        if h2.hypot() > max_len {
-            seg[2] = seg[3] + h2 * (max_len / h2.hypot());
-        }
-    }
-    c
-}
+// ── Stage 1: resampling and smoothing ────────────────────────────────
 
-/// Merge adjacent line segments whose shared joint is not a corner and
-/// barely deviates from the merged chord. A sub-pixel bump mid-flat can
-/// stop straight-run growth, leaving one flat as two lines with a stray
-/// joint between them; the source design has a single line there.
-fn merge_collinear_lines(mut c: FittedContour) -> FittedContour {
-    loop {
-        let n = c.segs.len();
-        if n < 3 {
-            return c;
-        }
-        let mut merge_at: Option<usize> = None;
-        for i in 0..n {
-            let p = (i + n - 1) % n;
-            if !c.is_line[p] || !c.is_line[i] || c.joint_kind[i] == SplitKind::Corner {
-                continue;
-            }
-            let a = c.segs[p][0];
-            let joint = c.segs[i][0];
-            let b = c.segs[i][3];
-            let chord = b - a;
-            let len = chord.hypot();
-            if len < 1e-9 {
-                continue;
-            }
-            let dev = (chord.cross(joint - a) / len).abs();
-            if dev <= SHORT_STRAIGHT_MAX_DEVIATION {
-                merge_at = Some(i);
-                break;
-            }
-        }
-        let Some(i) = merge_at else {
-            return c;
-        };
-        let p = (i + c.segs.len() - 1) % c.segs.len();
-        let merged = line_seg(c.segs[p][0], c.segs[i][3]);
-        c.segs[p] = merged;
-        c.segs.remove(i);
-        c.is_line.remove(i);
-        c.joint_kind.remove(i);
-    }
-}
-
-/// Replace a tiny curve squeezed between two lines with their sharp
-/// intersection. Rasterization rounds sharp corners (especially concave
-/// crotches) by a few pixels; the source design has a corner there, and
-/// a designer reconstructs it by extending the lines until they meet.
-fn collapse_corner_slivers(c: FittedContour) -> FittedContour {
-    let n = c.segs.len();
-    if n < 3 {
-        return c;
-    }
-    let mut segs = Vec::with_capacity(n);
-    let mut is_line = Vec::with_capacity(n);
-    let mut joint_kind = Vec::with_capacity(n);
-    let mut skip = vec![false; n];
-    let mut replace_end: Vec<Option<Point>> = vec![None; n];
-    #[allow(clippy::needless_range_loop)] // cyclic neighbor access across several arrays
-    for i in 0..n {
-        let p = (i + n - 1) % n;
-        let nx = (i + 1) % n;
-        if c.is_line[i] || !c.is_line[p] || !c.is_line[nx] {
-            continue;
-        }
-        let chord = (c.segs[i][3] - c.segs[i][0]).hypot();
-        if chord > CORNER_SLIVER_MAX_CHORD {
-            continue;
-        }
-        let d = match line_intersection(c.segs[p][0], c.segs[p][3], c.segs[nx][3], c.segs[nx][0]) {
-            Some(d) => d,
-            None => continue,
-        };
-        let mid = c.segs[i][0].midpoint(c.segs[i][3]);
-        if (d - mid).hypot() > CORNER_SLIVER_MAX_REACH {
-            continue;
-        }
-        skip[i] = true;
-        replace_end[p] = Some(d);
-    }
-    for i in 0..n {
-        if skip[i] {
-            continue;
-        }
-        let mut seg = c.segs[i];
-        if let Some(d) = replace_end[i] {
-            seg = line_seg(seg[0], d);
-        }
-        // If the previous segment was collapsed, start from the corner.
-        let p = (i + n - 1) % n;
-        if skip[p] {
-            if let Some(d) = replace_end[(p + n - 1) % n] {
-                if c.is_line[i] {
-                    seg = line_seg(d, seg[3]);
-                } else {
-                    seg[0] = d;
-                }
-            }
-        }
-        segs.push(seg);
-        is_line.push(c.is_line[i]);
-        joint_kind.push(if skip[p] {
-            SplitKind::Corner
-        } else {
-            c.joint_kind[i]
-        });
-    }
-    FittedContour {
-        segs,
-        is_line,
-        joint_kind,
-    }
-}
-
-// ── Resampling and smoothing ─────────────────────────────────────────
-
+/// Resample a closed polyline at uniform arc-length spacing.
 fn resample_closed(points: &[(f64, f64)], spacing: f64) -> Vec<(f64, f64)> {
     let n = points.len();
     let mut cumulative = Vec::with_capacity(n + 1);
@@ -505,6 +402,7 @@ fn resample_closed(points: &[(f64, f64)], spacing: f64) -> Vec<(f64, f64)> {
     out
 }
 
+/// Gaussian-smooth a closed polyline (sigma in samples, cyclic kernel).
 fn gaussian_smooth_closed(points: &[(f64, f64)], sigma: f64) -> Vec<(f64, f64)> {
     let n = points.len();
     let radius = (sigma * 3.0).ceil() as i64;
@@ -532,8 +430,11 @@ fn gaussian_smooth_closed(points: &[(f64, f64)], sigma: f64) -> Vec<(f64, f64)> 
         .collect()
 }
 
-// ── Feature detection ────────────────────────────────────────────────
+// ── Stage 2: feature detection ───────────────────────────────────────
 
+/// Detect corners: vertices whose central turn exceeds the threshold AND
+/// dominates the surrounding window (a curvature impulse, not a tight
+/// arc), reduced to one vertex per cluster by non-max suppression.
 fn detect_corners(turns: &[f64], n: usize) -> Vec<usize> {
     let central_min = CORNER_CENTRAL_TURN_DEG.to_radians();
     let central = |i: usize| -> f64 { turns[(i + n - 1) % n] + turns[i] + turns[(i + 1) % n] };
@@ -580,8 +481,16 @@ fn detect_corners(turns: &[f64], n: usize) -> Vec<usize> {
     keep
 }
 
-/// Maximal runs of samples within STRAIGHT_TOLERANCE of their chord.
+/// Detect maximal straight runs: spans of samples whose chord deviation
+/// stays under the linear envelope max(floor, STRAIGHT_DEV_SLOPE * chord).
 /// Returns (start, end) sample indices (cyclic).
+///
+/// Three refinements protect against the common failure modes:
+/// runs never start inside a corner's rounding zone; accepted runs extend
+/// with a relaxed floor, but only if the extension reaches a corner; and
+/// diagonal runs are kept only when anchored (axis-aligned, corner-
+/// terminated, or chained to an anchored run) — an unanchored diagonal is
+/// a flat spot inside a deliberate curve and must stay part of the curve.
 fn detect_straight_runs(sm: &[(f64, f64)], corners: &[usize], n: usize) -> Vec<(usize, usize)> {
     let near_corner = |i: usize| -> bool {
         corners.iter().any(|&c| {
@@ -778,10 +687,13 @@ fn vertex_turns(sm: &[(f64, f64)]) -> Vec<f64> {
         .collect()
 }
 
+/// The 9 samples centered on `center` (cyclic).
 fn window9(sm: &[(f64, f64)], center: usize, n: usize) -> Vec<(f64, f64)> {
     (0..9).map(|k| sm[(center + n + k - 4) % n]).collect()
 }
 
+/// Snap `idx` to the nearest existing split within SPLIT_SNAP_SAMPLES,
+/// or return it unchanged.
 fn snap_to_existing(idx: usize, splits: &[Split], n: usize) -> usize {
     splits
         .iter()
@@ -927,80 +839,147 @@ fn find_inflections(turns: &[f64], start: usize, len: usize, n: usize) -> Vec<Sp
     out
 }
 
-/// Try to fit a failing section as two constrained cubics split at its
-/// dominant curvature-sign change. Returns None when no usable inflection
-/// exists or the halves still miss the tolerance.
-fn fit_split_at_inflection(
-    samples: &[Point],
-    u0: Vec2,
-    u1: Vec2,
-    tol: f64,
-) -> Option<([[Point; 4]; 2], [bool; 2])> {
-    let n = samples.len();
-    if n < 24 {
+/// Least-squares parabola vertex of f(q) over q in [lo, hi]; used to
+/// localize extrema (`find_extrema`) robustly on locally flat curves.
+fn parabola_vertex(f: &dyn Fn(usize) -> f64, lo: usize, hi: usize) -> Option<f64> {
+    let m = hi - lo + 1;
+    if m < 5 {
         return None;
     }
-    // Smoothed signed turn per sample (curvature proxy).
-    let radius = 6usize;
-    let kappa: Vec<f64> = (0..n)
-        .map(|i| {
-            let lo = i.saturating_sub(radius);
-            let hi = (i + radius).min(n - 1);
-            let a = samples[lo];
-            let m = samples[i];
-            let b = samples[hi];
-            let u = m - a;
-            let w = b - m;
-            u.cross(w).atan2(u.dot(w))
-        })
-        .collect();
-    // Best zero crossing: maximize the smaller |kappa| swing on each side.
-    let margin = 8usize;
-    let mut best: Option<(usize, f64)> = None;
-    for k in margin..n - margin {
-        if kappa[k] * kappa[k + 1] < 0.0 {
-            let left = kappa[..=k].iter().map(|v| v.abs()).fold(0.0, f64::max);
-            let right = kappa[k + 1..].iter().map(|v| v.abs()).fold(0.0, f64::max);
-            let strength = left.min(right);
-            if best.is_none() || strength > best.unwrap().1 {
-                best = Some((k, strength));
+    // Fit y = a q^2 + b q + c with q centered for conditioning.
+    let mid = (lo + hi) as f64 / 2.0;
+    let (mut s0, mut s1, mut s2, mut s3, mut s4) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    let (mut t0, mut t1, mut t2) = (0.0, 0.0, 0.0);
+    for q in lo..=hi {
+        let x = q as f64 - mid;
+        let y = f(q);
+        let x2 = x * x;
+        s0 += 1.0;
+        s1 += x;
+        s2 += x2;
+        s3 += x2 * x;
+        s4 += x2 * x2;
+        t0 += y;
+        t1 += x * y;
+        t2 += x2 * y;
+    }
+    // Solve the 3x3 normal equations via Cramer's rule.
+    let det = s4 * (s2 * s0 - s1 * s1) - s3 * (s3 * s0 - s1 * s2) + s2 * (s3 * s1 - s2 * s2);
+    if det.abs() < 1e-12 {
+        return None;
+    }
+    let a = (t2 * (s2 * s0 - s1 * s1) - s3 * (t1 * s0 - s1 * t0) + s2 * (t1 * s1 - s2 * t0)) / det;
+    let b = (s4 * (t1 * s0 - t0 * s1) - t2 * (s3 * s0 - s1 * s2) + s2 * (s3 * t0 - s2 * t1)) / det;
+    if a.abs() < 1e-12 {
+        return None;
+    }
+    Some(-b / (2.0 * a) + mid)
+}
+
+// ── Stage 4: section fitting ─────────────────────────────────────────
+
+/// Fit every piece between adjacent splits as a line or as cubics.
+///
+/// Straight runs and short near-straight sections become lines. Curved
+/// sections try a single constrained cubic first (minimal points, exact
+/// tangents); if that misses the tolerance, try two cubics split at the
+/// section's inflection; only then fall back to kurbo subdivision.
+fn fit_sections(
+    sm: &[(f64, f64)],
+    splits: &[Split],
+    line_sections: &[(usize, usize)],
+    n: usize,
+    accuracy: f64,
+) -> FittedContour {
+    let ns = splits.len();
+    let mut segs: Vec<[Point; 4]> = Vec::new();
+    let mut is_line: Vec<bool> = Vec::new();
+    let mut joint_kind: Vec<SplitKind> = Vec::new();
+    for si in 0..ns {
+        let a = splits[si];
+        let b = splits[(si + 1) % ns];
+        let len = {
+            let d = (b.idx + n - a.idx) % n;
+            if d == 0 { n } else { d }
+        };
+        let samples: Vec<Point> = (0..=len)
+            .map(|k| {
+                let (x, y) = sm[(a.idx + k) % n];
+                Point::new(x, y)
+            })
+            .collect();
+        let line = line_sections
+            .iter()
+            .any(|&(ra, rb)| ra == a.idx && rb == b.idx);
+        // Short straight sections (chamfers, the straights below bowl
+        // extrema, crotch flats) are lines. Straight-run detection cannot
+        // see these: the rounding zones at both ends leave no clean
+        // interior samples to grow a run from.
+        let short_straight = samples.len() <= SHORT_STRAIGHT_MAX_SAMPLES
+            && chord_deviation_pts(&samples) <= SHORT_STRAIGHT_MAX_DEVIATION;
+        if line || short_straight || samples.len() < 3 {
+            segs.push(line_seg(samples[0], samples[samples.len() - 1]));
+            is_line.push(true);
+            joint_kind.push(a.kind);
+        } else {
+            // Constrained single cubic first: fixed tangent directions
+            // (exact H/V at extrema), minimal points. Fall back to kurbo
+            // subdivision only when one cubic genuinely can't make the
+            // shape.
+            let u0 = section_end_dir(&samples, a.kind, true);
+            let u1 = section_end_dir(&samples, b.kind, false);
+            let tol = accuracy * CONSTRAINED_FIT_TOLERANCE_FACTOR;
+            let (single, err) = constrained_cubic_fit(&samples, u0, u1);
+            if err <= tol {
+                segs.push(single);
+                is_line.push(false);
+                joint_kind.push(a.kind);
+            } else if let Some((pair, pair_lines)) = fit_split_at_inflection(&samples, u0, u1, tol)
+            {
+                // The section spans a curvature-sign change (e.g. a bowl
+                // flowing into a leg crotch) that single-cubic fitting
+                // can't bridge: split at the inflection like a designer
+                // would and fit each half with constrained tangents. A
+                // flank too short for its own cubic becomes a line.
+                for (k, seg) in pair.iter().enumerate() {
+                    segs.push(*seg);
+                    is_line.push(pair_lines[k]);
+                    joint_kind.push(if k == 0 {
+                        a.kind
+                    } else {
+                        SplitKind::Inflection
+                    });
+                }
+            } else {
+                let fitted = fit_open_samples(&samples, accuracy);
+                if std::env::var("IMG2BEZ_DEBUG_TYPEFIT").is_ok() {
+                    eprintln!(
+                        "    section {}..{} ({} samples): constrained err {:.2}px -> {} kurbo cubics",
+                        a.idx,
+                        b.idx,
+                        samples.len(),
+                        err,
+                        fitted.len(),
+                    );
+                }
+                for (k, seg) in fitted.iter().enumerate() {
+                    segs.push(*seg);
+                    is_line.push(false);
+                    // Interior joints created by the fitter are plain smooth.
+                    joint_kind.push(if k == 0 {
+                        a.kind
+                    } else {
+                        SplitKind::Inflection
+                    });
+                }
             }
         }
     }
-    let (k, _) = best?;
-    // Free tangent at the split, shared by both halves for G1.
-    let w = 6.min(k).min(n - 1 - k);
-    let dir = (samples[k + w] - samples[k - w]).normalize();
-
-    // A flank too short for a meaningful cubic (the near-straight descent
-    // from a crotch corner whose curvature flips right away) becomes a
-    // LINE, and the long piece's tangent is constrained to it — the
-    // corner + short line + curve structure a designer draws there.
-    let min_piece = 18usize;
-    if k < min_piece && chord_deviation_pts(&samples[..=k]) <= SHORT_STRAIGHT_MAX_DEVIATION {
-        let line_dir = (samples[k] - samples[0]).normalize();
-        let (right_seg, right_err) = constrained_cubic_fit(&samples[k..], line_dir, u1);
-        if right_err <= tol {
-            return Some(([line_seg(samples[0], samples[k]), right_seg], [true, false]));
-        }
-    }
-    if n - 1 - k < min_piece && chord_deviation_pts(&samples[k..]) <= SHORT_STRAIGHT_MAX_DEVIATION {
-        let line_dir = (samples[n - 1] - samples[k]).normalize();
-        let (left_seg, left_err) = constrained_cubic_fit(&samples[..=k], u0, -line_dir);
-        if left_err <= tol {
-            return Some((
-                [left_seg, line_seg(samples[k], samples[n - 1])],
-                [false, true],
-            ));
-        }
-    }
-
-    let (left_seg, left_err) = constrained_cubic_fit(&samples[..=k], u0, -dir);
-    let (right_seg, right_err) = constrained_cubic_fit(&samples[k..], dir, u1);
-    if left_err.max(right_err) <= tol {
-        Some(([left_seg, right_seg], [false, false]))
-    } else {
-        None
+    // joint_kind[i] holds the kind at the START of segment i.
+    FittedContour {
+        segs,
+        is_line,
+        joint_kind,
     }
 }
 
@@ -1039,44 +1018,6 @@ fn section_end_dir(samples: &[Point], kind: SplitKind, at_start: bool) -> Vec2 {
         }
     }
 }
-
-/// Least-squares parabola vertex of f(q) over q in [lo, hi].
-fn parabola_vertex(f: &dyn Fn(usize) -> f64, lo: usize, hi: usize) -> Option<f64> {
-    let m = hi - lo + 1;
-    if m < 5 {
-        return None;
-    }
-    // Fit y = a q^2 + b q + c with q centered for conditioning.
-    let mid = (lo + hi) as f64 / 2.0;
-    let (mut s0, mut s1, mut s2, mut s3, mut s4) = (0.0, 0.0, 0.0, 0.0, 0.0);
-    let (mut t0, mut t1, mut t2) = (0.0, 0.0, 0.0);
-    for q in lo..=hi {
-        let x = q as f64 - mid;
-        let y = f(q);
-        let x2 = x * x;
-        s0 += 1.0;
-        s1 += x;
-        s2 += x2;
-        s3 += x2 * x;
-        s4 += x2 * x2;
-        t0 += y;
-        t1 += x * y;
-        t2 += x2 * y;
-    }
-    // Solve the 3x3 normal equations via Cramer's rule.
-    let det = s4 * (s2 * s0 - s1 * s1) - s3 * (s3 * s0 - s1 * s2) + s2 * (s3 * s1 - s2 * s2);
-    if det.abs() < 1e-12 {
-        return None;
-    }
-    let a = (t2 * (s2 * s0 - s1 * s1) - s3 * (t1 * s0 - s1 * t0) + s2 * (t1 * s1 - s2 * t0)) / det;
-    let b = (s4 * (t1 * s0 - t0 * s1) - t2 * (s3 * s0 - s1 * s2) + s2 * (s3 * t0 - s2 * t1)) / det;
-    if a.abs() < 1e-12 {
-        return None;
-    }
-    Some(-b / (2.0 * a) + mid)
-}
-
-// ── Fitting ──────────────────────────────────────────────────────────
 
 /// Schneider-style constrained cubic fit: end tangent DIRECTIONS are
 /// fixed (`u0` = travel direction at start, `u1` = backward direction at
@@ -1181,6 +1122,83 @@ fn constrained_cubic_fit(samples: &[Point], u0: Vec2, u1: Vec2) -> ([Point; 4], 
     ([p0, p1, p2, p3], max_err)
 }
 
+/// Try to fit a failing section as two constrained cubics split at its
+/// dominant curvature-sign change. Returns None when no usable inflection
+/// exists or the halves still miss the tolerance.
+fn fit_split_at_inflection(
+    samples: &[Point],
+    u0: Vec2,
+    u1: Vec2,
+    tol: f64,
+) -> Option<([[Point; 4]; 2], [bool; 2])> {
+    let n = samples.len();
+    if n < 24 {
+        return None;
+    }
+    // Smoothed signed turn per sample (curvature proxy).
+    let radius = 6usize;
+    let kappa: Vec<f64> = (0..n)
+        .map(|i| {
+            let lo = i.saturating_sub(radius);
+            let hi = (i + radius).min(n - 1);
+            let a = samples[lo];
+            let m = samples[i];
+            let b = samples[hi];
+            let u = m - a;
+            let w = b - m;
+            u.cross(w).atan2(u.dot(w))
+        })
+        .collect();
+    // Best zero crossing: maximize the smaller |kappa| swing on each side.
+    let margin = 8usize;
+    let mut best: Option<(usize, f64)> = None;
+    for k in margin..n - margin {
+        if kappa[k] * kappa[k + 1] < 0.0 {
+            let left = kappa[..=k].iter().map(|v| v.abs()).fold(0.0, f64::max);
+            let right = kappa[k + 1..].iter().map(|v| v.abs()).fold(0.0, f64::max);
+            let strength = left.min(right);
+            if best.is_none() || strength > best.unwrap().1 {
+                best = Some((k, strength));
+            }
+        }
+    }
+    let (k, _) = best?;
+    // Free tangent at the split, shared by both halves for G1.
+    let w = 6.min(k).min(n - 1 - k);
+    let dir = (samples[k + w] - samples[k - w]).normalize();
+
+    // A flank too short for a meaningful cubic (the near-straight descent
+    // from a crotch corner whose curvature flips right away) becomes a
+    // LINE, and the long piece's tangent is constrained to it — the
+    // corner + short line + curve structure a designer draws there.
+    let min_piece = 18usize;
+    if k < min_piece && chord_deviation_pts(&samples[..=k]) <= SHORT_STRAIGHT_MAX_DEVIATION {
+        let line_dir = (samples[k] - samples[0]).normalize();
+        let (right_seg, right_err) = constrained_cubic_fit(&samples[k..], line_dir, u1);
+        if right_err <= tol {
+            return Some(([line_seg(samples[0], samples[k]), right_seg], [true, false]));
+        }
+    }
+    if n - 1 - k < min_piece && chord_deviation_pts(&samples[k..]) <= SHORT_STRAIGHT_MAX_DEVIATION {
+        let line_dir = (samples[n - 1] - samples[k]).normalize();
+        let (left_seg, left_err) = constrained_cubic_fit(&samples[..=k], u0, -line_dir);
+        if left_err <= tol {
+            return Some((
+                [left_seg, line_seg(samples[k], samples[n - 1])],
+                [false, true],
+            ));
+        }
+    }
+
+    let (left_seg, left_err) = constrained_cubic_fit(&samples[..=k], u0, -dir);
+    let (right_seg, right_err) = constrained_cubic_fit(&samples[k..], dir, u1);
+    if left_err.max(right_err) <= tol {
+        Some(([left_seg, right_seg], [false, false]))
+    } else {
+        None
+    }
+}
+
 /// An open polyline as a curve-fitting source for kurbo, parameterized
 /// uniformly by sample index (samples are equally spaced by arc length).
 struct PolylineSource<'a> {
@@ -1217,6 +1235,9 @@ impl ParamCurveFit for PolylineSource<'_> {
     }
 }
 
+/// Fallback fit: kurbo's near-optimal subdivision (`fit_to_bezpath_opt`),
+/// which yields the minimum number of cubics for the requested accuracy
+/// but does not constrain the end tangents.
 fn fit_open_samples(samples: &[Point], accuracy: f64) -> Vec<[Point; 4]> {
     if samples.len() < 3 || dist_pt(samples[0], samples[samples.len() - 1]) < 1.5 {
         return vec![line_seg(samples[0], samples[samples.len() - 1])];
@@ -1256,98 +1277,113 @@ fn fit_open_samples(samples: &[Point], accuracy: f64) -> Vec<[Point; 4]> {
     segs
 }
 
-fn fit_sections(
-    sm: &[(f64, f64)],
-    splits: &[Split],
-    line_sections: &[(usize, usize)],
-    n: usize,
-    accuracy: f64,
-) -> FittedContour {
-    let ns = splits.len();
-    let mut segs: Vec<[Point; 4]> = Vec::new();
-    let mut is_line: Vec<bool> = Vec::new();
-    let mut joint_kind: Vec<SplitKind> = Vec::new();
-    for si in 0..ns {
-        let a = splits[si];
-        let b = splits[(si + 1) % ns];
-        let len = {
-            let d = (b.idx + n - a.idx) % n;
-            if d == 0 { n } else { d }
+// ── Stage 5a: post-fit cleanup ───────────────────────────────────────
+
+/// Merge adjacent line segments whose shared joint is not a corner and
+/// barely deviates from the merged chord. A sub-pixel bump mid-flat can
+/// stop straight-run growth, leaving one flat as two lines with a stray
+/// joint between them; the source design has a single line there.
+fn merge_collinear_lines(mut c: FittedContour) -> FittedContour {
+    loop {
+        let n = c.segs.len();
+        if n < 3 {
+            return c;
+        }
+        let mut merge_at: Option<usize> = None;
+        for i in 0..n {
+            let p = (i + n - 1) % n;
+            if !c.is_line[p] || !c.is_line[i] || c.joint_kind[i] == SplitKind::Corner {
+                continue;
+            }
+            let a = c.segs[p][0];
+            let joint = c.segs[i][0];
+            let b = c.segs[i][3];
+            let chord = b - a;
+            let len = chord.hypot();
+            if len < 1e-9 {
+                continue;
+            }
+            let dev = (chord.cross(joint - a) / len).abs();
+            if dev <= SHORT_STRAIGHT_MAX_DEVIATION {
+                merge_at = Some(i);
+                break;
+            }
+        }
+        let Some(i) = merge_at else {
+            return c;
         };
-        let samples: Vec<Point> = (0..=len)
-            .map(|k| {
-                let (x, y) = sm[(a.idx + k) % n];
-                Point::new(x, y)
-            })
-            .collect();
-        let line = line_sections
-            .iter()
-            .any(|&(ra, rb)| ra == a.idx && rb == b.idx);
-        // Short straight sections (chamfers, the straights below bowl
-        // extrema, crotch flats) are lines. Straight-run detection cannot
-        // see these: the rounding zones at both ends leave no clean
-        // interior samples to grow a run from.
-        let short_straight = samples.len() <= SHORT_STRAIGHT_MAX_SAMPLES
-            && chord_deviation_pts(&samples) <= SHORT_STRAIGHT_MAX_DEVIATION;
-        if line || short_straight || samples.len() < 3 {
-            segs.push(line_seg(samples[0], samples[samples.len() - 1]));
-            is_line.push(true);
-            joint_kind.push(a.kind);
-        } else {
-            // Constrained single cubic first: fixed tangent directions
-            // (exact H/V at extrema), minimal points. Fall back to kurbo
-            // subdivision only when one cubic genuinely can't make the
-            // shape.
-            let u0 = section_end_dir(&samples, a.kind, true);
-            let u1 = section_end_dir(&samples, b.kind, false);
-            let tol = accuracy * CONSTRAINED_FIT_TOLERANCE_FACTOR;
-            let (single, err) = constrained_cubic_fit(&samples, u0, u1);
-            if err <= tol {
-                segs.push(single);
-                is_line.push(false);
-                joint_kind.push(a.kind);
-            } else if let Some((pair, pair_lines)) = fit_split_at_inflection(&samples, u0, u1, tol)
-            {
-                // The section spans a curvature-sign change (e.g. a bowl
-                // flowing into a leg crotch) that single-cubic fitting
-                // can't bridge: split at the inflection like a designer
-                // would and fit each half with constrained tangents. A
-                // flank too short for its own cubic becomes a line.
-                for (k, seg) in pair.iter().enumerate() {
-                    segs.push(*seg);
-                    is_line.push(pair_lines[k]);
-                    joint_kind.push(if k == 0 {
-                        a.kind
-                    } else {
-                        SplitKind::Inflection
-                    });
-                }
-            } else {
-                let fitted = fit_open_samples(&samples, accuracy);
-                if std::env::var("IMG2BEZ_DEBUG_TYPEFIT").is_ok() {
-                    eprintln!(
-                        "    section {}..{} ({} samples): constrained err {:.2}px -> {} kurbo cubics",
-                        a.idx,
-                        b.idx,
-                        samples.len(),
-                        err,
-                        fitted.len(),
-                    );
-                }
-                for (k, seg) in fitted.iter().enumerate() {
-                    segs.push(*seg);
-                    is_line.push(false);
-                    // Interior joints created by the fitter are plain smooth.
-                    joint_kind.push(if k == 0 {
-                        a.kind
-                    } else {
-                        SplitKind::Inflection
-                    });
+        let p = (i + c.segs.len() - 1) % c.segs.len();
+        let merged = line_seg(c.segs[p][0], c.segs[i][3]);
+        c.segs[p] = merged;
+        c.segs.remove(i);
+        c.is_line.remove(i);
+        c.joint_kind.remove(i);
+    }
+}
+
+/// Replace a tiny curve squeezed between two lines with their sharp
+/// intersection. Rasterization rounds sharp corners (especially concave
+/// crotches) by a few pixels; the source design has a corner there, and
+/// a designer reconstructs it by extending the lines until they meet.
+fn collapse_corner_slivers(c: FittedContour) -> FittedContour {
+    let n = c.segs.len();
+    if n < 3 {
+        return c;
+    }
+    let mut segs = Vec::with_capacity(n);
+    let mut is_line = Vec::with_capacity(n);
+    let mut joint_kind = Vec::with_capacity(n);
+    let mut skip = vec![false; n];
+    let mut replace_end: Vec<Option<Point>> = vec![None; n];
+    #[allow(clippy::needless_range_loop)] // cyclic neighbor access across several arrays
+    for i in 0..n {
+        let p = (i + n - 1) % n;
+        let nx = (i + 1) % n;
+        if c.is_line[i] || !c.is_line[p] || !c.is_line[nx] {
+            continue;
+        }
+        let chord = (c.segs[i][3] - c.segs[i][0]).hypot();
+        if chord > CORNER_SLIVER_MAX_CHORD {
+            continue;
+        }
+        let d = match line_intersection(c.segs[p][0], c.segs[p][3], c.segs[nx][3], c.segs[nx][0]) {
+            Some(d) => d,
+            None => continue,
+        };
+        let mid = c.segs[i][0].midpoint(c.segs[i][3]);
+        if (d - mid).hypot() > CORNER_SLIVER_MAX_REACH {
+            continue;
+        }
+        skip[i] = true;
+        replace_end[p] = Some(d);
+    }
+    for i in 0..n {
+        if skip[i] {
+            continue;
+        }
+        let mut seg = c.segs[i];
+        if let Some(d) = replace_end[i] {
+            seg = line_seg(seg[0], d);
+        }
+        // If the previous segment was collapsed, start from the corner.
+        let p = (i + n - 1) % n;
+        if skip[p] {
+            if let Some(d) = replace_end[(p + n - 1) % n] {
+                if c.is_line[i] {
+                    seg = line_seg(d, seg[3]);
+                } else {
+                    seg[0] = d;
                 }
             }
         }
+        segs.push(seg);
+        is_line.push(c.is_line[i]);
+        joint_kind.push(if skip[p] {
+            SplitKind::Corner
+        } else {
+            c.joint_kind[i]
+        });
     }
-    // joint_kind[i] currently holds the kind at the START of segment i.
     FittedContour {
         segs,
         is_line,
@@ -1355,8 +1391,40 @@ fn fit_sections(
     }
 }
 
-// ── G1 alignment and G2 harmonization ────────────────────────────────
+/// Clamp handle lengths on very short cubics (crotch fillets, corner
+/// rounds). Least-squares fitting on a dozen samples can return handles
+/// most of the chord long, overshooting the endpoints into a visible
+/// micro-bump; a clean fillet's handles stay near a third of the chord.
+fn tame_short_cubic_handles(mut c: FittedContour) -> FittedContour {
+    for (i, seg) in c.segs.iter_mut().enumerate() {
+        if c.is_line[i] {
+            continue;
+        }
+        let chord = (seg[3] - seg[0]).hypot();
+        if chord > SHORT_CUBIC_MAX_CHORD {
+            continue;
+        }
+        let max_len = chord * SHORT_CUBIC_MAX_HANDLE;
+        let h1 = seg[1] - seg[0];
+        if h1.hypot() > max_len {
+            seg[1] = seg[0] + h1 * (max_len / h1.hypot());
+        }
+        let h2 = seg[2] - seg[3];
+        if h2.hypot() > max_len {
+            seg[2] = seg[3] + h2 * (max_len / h2.hypot());
+        }
+    }
+    c
+}
 
+// ── Stage 5b: G1 alignment and G2 harmonization ──────────────────────
+
+/// Align handle directions across smooth joins for G1 continuity.
+///
+/// Extrema get exactly axis-aligned handles; joins involving a line take
+/// the line's direction (lines own their direction); free joins take the
+/// bisector of the incoming/outgoing handles. Corners and joins turning
+/// more than `SMOOTH_JOIN_MAX_DEG` are left alone.
 fn smooth_joins(mut c: FittedContour) -> FittedContour {
     let n = c.segs.len();
     let max_angle = SMOOTH_JOIN_MAX_DEG.to_radians();
@@ -1472,6 +1540,9 @@ fn harmonize(mut c: FittedContour) -> FittedContour {
     c
 }
 
+// ── Assembly ─────────────────────────────────────────────────────────
+
+/// Emit the fitted segments as a closed BezPath (lines as LineTo).
 fn assemble(c: &FittedContour) -> BezPath {
     let mut path = BezPath::new();
     if c.segs.is_empty() {
@@ -1489,6 +1560,8 @@ fn assemble(c: &FittedContour) -> BezPath {
     path
 }
 
+/// Fit a whole closed loop with no structural splits (degenerate case:
+/// no corners, runs, extrema, or inflections were found).
 fn fit_samples_closed(sm: &[(f64, f64)], accuracy: f64) -> BezPath {
     let mut samples: Vec<Point> = sm.iter().map(|&(x, y)| Point::new(x, y)).collect();
     samples.push(samples[0]);
@@ -1503,6 +1576,7 @@ fn fit_samples_closed(sm: &[(f64, f64)], accuracy: f64) -> BezPath {
 
 // ── Small helpers ────────────────────────────────────────────────────
 
+/// A closed BezPath connecting the points with straight lines.
 fn polyline_path(points: &[(f64, f64)]) -> BezPath {
     let mut path = BezPath::new();
     if points.is_empty() {
@@ -1516,6 +1590,7 @@ fn polyline_path(points: &[(f64, f64)]) -> BezPath {
     path
 }
 
+/// A line as a degenerate cubic with handles on the chord at 1/3 and 2/3.
 fn line_seg(a: Point, b: Point) -> [Point; 4] {
     [a, a.lerp(b, 1.0 / 3.0), a.lerp(b, 2.0 / 3.0), b]
 }
@@ -1559,6 +1634,7 @@ fn chord_deviation(points: &[(f64, f64)]) -> f64 {
         .fold(0.0, f64::max)
 }
 
+/// Intersection of the infinite lines a1-a2 and b1-b2 (None if parallel).
 fn line_intersection(a1: Point, a2: Point, b1: Point, b2: Point) -> Option<Point> {
     let da = a2 - a1;
     let db = b2 - b1;

@@ -1,7 +1,13 @@
 // Copyright 2026 the img2bez Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Corner and extrema detection with minimal Bezier curve fitting from an optimal polygon.
+//! Corner and extrema detection with minimal Bezier curve fitting from an
+//! optimal polygon — the fitting stage of the LEGACY binary pipeline.
+//!
+//! Anti-aliased sources use `typefit` instead (see the `vectorize` module
+//! docs for the routing); this stage serves aliased/1-bit sources, where
+//! the boundary is a pixel staircase and most of the logic here exists to
+//! tell genuine structure from staircase artifacts.
 //!
 //! Splits the polygon at both corners (via alpha parameter) and extrema
 //! (where x or y changes direction), then fits minimal cubic Beziers

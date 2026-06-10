@@ -23,7 +23,7 @@ const HV_HANDLE_SNAP_THRESHOLD_DEG: f64 = 15.0;
 
 /// Apply post-processing steps to traced contours.
 ///
-/// Three steps: fix direction → grid snap → H/V handles → chamfer.
+/// In order: fix direction → grid snap → H/V handles → chamfer.
 pub fn process(paths: &[BezPath], config: &TracingConfig) -> Vec<BezPath> {
     let mut result = paths.to_vec();
 

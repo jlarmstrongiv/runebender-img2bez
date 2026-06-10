@@ -137,8 +137,10 @@ impl TraceDiagnostics {
 
 /// Full pipeline: image path → font-ready bezier contours.
 ///
-/// Pipeline: pixel-edge contour extraction on the dual grid,
-/// optimal polygon approximation via DP, and alpha-based curve generation.
+/// Anti-aliased sources go through the sub-pixel pipeline (marching-
+/// squares iso-contours + type-quality curve fitting); aliased/1-bit
+/// sources and the legacy modes go through the binary pipeline. See
+/// `trace_luma` for the routing rules.
 pub fn trace(image_path: &Path, config: &TracingConfig) -> Result<TraceResult, TraceError> {
     let t_start = trace_timer_now();
 
@@ -160,10 +162,9 @@ pub fn trace_image_bytes(
     trace_luma(raw, config, t_start)
 }
 
-/// Route a raw grayscale image through the sub-pixel pipeline (default)
-/// or the legacy binary pipeline (`legacy_fit`, `smooth_only`,
-/// `global_fit`, or 1-bit-style images with no anti-aliasing benefit
-/// still work through it).
+/// Route a raw grayscale image to the right pipeline: sub-pixel for
+/// anti-aliased sources (the default), legacy binary for aliased/1-bit
+/// sources and for the `legacy_fit`/`smooth_only`/`global_fit` modes.
 fn trace_luma(
     raw: image::GrayImage,
     config: &TracingConfig,
