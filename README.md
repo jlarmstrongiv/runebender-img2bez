@@ -97,6 +97,7 @@ img2bez --input glyph.png \
 | `--smooth-only` | false | Use experimental extrema-only smooth curve fitting (legacy pipeline) |
 | `--global-fit` | false | Use global curve fitting for better visual silhouette fidelity (legacy pipeline) |
 | `--legacy-fit` | false | Force the legacy binary-threshold pipeline instead of the sub-pixel default |
+| `--no-refine` | false | Disable raster-loss refinement (handle polish + curve merging scored against the source image) |
 | `--reference` | — | Reference `.glif` for quality evaluation |
 
 ## Library usage
@@ -145,8 +146,10 @@ detected automatically and routed through the legacy binary pipeline
     (H/V tangents at extrema;             ─── vectorize/curve.rs
     inflection split; kurbo fallback)
  5. Corner reconstruction, G1 align,
-    G2 harmonization
+    raster-loss refinement, G2
+    harmonization
     ─── vectorize/typefit.rs
+    ─── vectorize/rasterfit.rs
       |
  6. Post-processing ─── cleanup/
       ├── Contour direction (CCW outer, CW counter)
@@ -165,30 +168,30 @@ The autoresearch stress gate traces clean renders of a reference font and
 compares the result against the original UFO outlines: point count and
 placement, line/curve structure, H/V handles, and matched reference
 points. Across basic Latin (a-z, A-Z, 0-9) the mean structural score is
-**0.955**, with 10 glyphs reproducing their reference exactly (score
-1.000) and 61/62 passing the stress gate. Per-glyph structure details are
-in [docs/quality.md](docs/quality.md). Updated 2026-06-10.
+**0.956**, with 10 glyphs reproducing their reference exactly (score
+1.000) and all 62 passing the stress gate. Per-glyph structure details
+are in [docs/quality.md](docs/quality.md). Updated 2026-06-10.
 
 ### Full basic Latin sweep
 
 | Glyph | Score | Glyph | Score | Glyph | Score | Glyph | Score |
 |-------|-------|-------|-------|-------|-------|-------|-------|
-| 1 | 1.000 | J | 0.982 | Z | 0.950 | R | 0.933 |
-| E | 1.000 | t | 0.982 | g | 0.950 | n | 0.932 |
-| F | 1.000 | w | 0.982 | 9 | 0.949 | Q | 0.927 |
-| H | 1.000 | 4 | 0.981 | 3 | 0.946 | N | 0.925 |
-| I | 1.000 | x | 0.981 | D | 0.946 | 0 | 0.915 |
-| L | 1.000 | q | 0.975 | 6 | 0.944 | B | 0.915 |
-| O | 1.000 | z | 0.972 | s | 0.943 | r | 0.912 |
-| T | 1.000 | M | 0.971 | G | 0.942 | C | 0.908 |
-| i | 1.000 | a | 0.968 | p | 0.941 | 8 | 0.905 |
-| o | 1.000 | K | 0.967 | b | 0.939 | m | 0.891 |
-| A | 0.990 | k | 0.967 | d | 0.939 | S | 0.884 |
-| j | 0.987 | c | 0.963 | U | 0.937 | 7 | 0.852 |
-| P | 0.986 | X | 0.958 | h | 0.936 | y | 0.841 |
-| V | 0.984 | Y | 0.958 | u | 0.936 |  |  |
-| f | 0.984 | W | 0.955 | 5 | 0.934 |  |  |
-| v | 0.984 | e | 0.954 | l | 0.934 |  |  |
+| 1 | 1.000 | J | 0.982 | W | 0.955 | l | 0.934 |
+| E | 1.000 | t | 0.982 | e | 0.954 | R | 0.933 |
+| F | 1.000 | w | 0.982 | Z | 0.950 | n | 0.932 |
+| H | 1.000 | 4 | 0.981 | g | 0.950 | Q | 0.927 |
+| I | 1.000 | x | 0.981 | 9 | 0.949 | S | 0.927 |
+| L | 1.000 | s | 0.977 | 3 | 0.946 | N | 0.925 |
+| O | 1.000 | q | 0.975 | D | 0.946 | 0 | 0.915 |
+| T | 1.000 | z | 0.972 | C | 0.945 | B | 0.915 |
+| i | 1.000 | M | 0.971 | 6 | 0.944 | 2 | 0.912 |
+| o | 1.000 | a | 0.968 | G | 0.942 | r | 0.912 |
+| A | 0.990 | K | 0.967 | p | 0.941 | 8 | 0.905 |
+| j | 0.987 | k | 0.967 | b | 0.939 | m | 0.891 |
+| P | 0.986 | U | 0.964 | d | 0.939 | 7 | 0.852 |
+| V | 0.984 | c | 0.963 | h | 0.936 | y | 0.841 |
+| f | 0.984 | X | 0.958 | u | 0.936 |  |  |
+| v | 0.984 | Y | 0.958 | 5 | 0.934 |  |  |
 
 
 ## Features
@@ -204,6 +207,10 @@ in [docs/quality.md](docs/quality.md). Updated 2026-06-10.
   `fit_to_bezpath_opt` handles sections that genuinely need subdivision
 - **G2 harmonization**: smooth joins get the Glyphs/FontLab equal-curvature
   treatment after G1 alignment
+- **Raster-loss refinement**: in the spirit of differentiable rasterization
+  (diffvg), handle lengths are re-optimized against the source grayscale and
+  over-subdivided curves are merged when one cubic reproduces the image —
+  with handle directions and on-curve points held to type-design structure
 - **Corner reconstruction**: rasterization-rounded corners between straight
   edges are rebuilt as sharp line intersections
 - **Grid snapping**: on-curve points snap to an integer grid while off-curve

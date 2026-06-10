@@ -92,6 +92,11 @@ struct Cli {
     /// sub-pixel iso-contour pipeline
     #[arg(long)]
     legacy_fit: bool,
+
+    /// Disable raster-loss refinement (handle polish + curve merging
+    /// scored against the source image)
+    #[arg(long)]
+    no_refine: bool,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -123,6 +128,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         smooth_only: cli.smooth_only && !cli.no_smooth_only,
         global_fit: cli.global_fit,
         legacy_fit: cli.legacy_fit,
+        refine_raster: !cli.no_refine,
         verbose: true,
         ..TracingConfig::default()
     };

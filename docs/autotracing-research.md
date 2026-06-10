@@ -183,6 +183,46 @@ kurbo's `fit_to_bezpath_opt` subdivide freely.
 The existing post-processing (winding correction, grid snapping, H/V
 line snapping) runs unchanged downstream.
 
+## Raster-loss refinement
+
+The typefit stages fit curves to the extracted iso-contour — a
+boundary-sample objective. `vectorize/rasterfit.rs` adds an optional
+refinement (on by default, `--no-refine` to disable) that re-scores
+candidate outlines directly against the source grayscale, borrowing
+the central idea of differentiable vector graphics rasterization
+([diffvg](https://people.csail.mit.edu/tzumao/diffvg/)): near the
+outline, a pixel's ink coverage is approximately a linear ramp in its
+signed distance to the path, so an area-based loss over the boundary
+band is smooth in the curve parameters. Because the initial outline is
+already sub-pixel accurate, no autodiff is needed — handle lengths are
+solved by golden-section coordinate descent (including the
+mean/difference directions, since arc fitting produces a narrow loss
+valley along alpha + beta ≈ const).
+
+Type-design structure is preserved by construction: handle directions
+never change (H/V handles stay exact), on-curve points never move, and
+corner/extremum/tangent joints are never touched. Two passes run:
+
+- **Merge**: adjacent same-turning cubics whose shared joint was
+  created by fit subdivision are replaced by one cubic when the
+  optimized single cubic reproduces the raster well in absolute terms
+  (band loss ≤ 0.04 — measured good merges score 0.01–0.04, bad ones
+  0.06+), or loses almost nothing against the RE-optimized pair. The
+  fair pair baseline matters: comparing against the pair as fitted
+  makes every merge look good simply because one side was optimized.
+- **Polish**: a cubic's handle lengths are re-optimized only when its
+  current fit is clearly poor (loss ≥ 0.02), optimization improves it
+  by ≥ 30%, and the result genuinely fits (loss ≤ 0.02). The dead-band
+  is what prevents regressions: marginal raster gains are not worth
+  perturbing handles the contour fit already placed well, and
+  mis-segmented sections (where no handle length fixes the fit) are
+  left for structural work instead of shuffled.
+
+This lifted S 0.884→0.927, C 0.908→0.945, s 0.943→0.977, U
+0.937→0.964, and brought `2` from the one stress-gate failure (23
+points vs 19) to a pass at 0.912, with the other 57 glyphs
+byte-identical.
+
 ## Evaluation
 
 `./render-specimen.sh --no-build --no-open --text X -w DIR` renders a

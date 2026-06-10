@@ -188,7 +188,7 @@ const SHORT_STRAIGHT_MAX_DEVIATION: f64 = 1.2;
 // ── Structure types ──────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SplitKind {
+pub(super) enum SplitKind {
     Corner,
     /// Straight-run endpoint: tangent constrained to the line direction.
     Tangent,
@@ -206,18 +206,25 @@ struct Split {
 }
 
 /// One contour's worth of fitted segments plus per-joint metadata.
-struct FittedContour {
+pub(super) struct FittedContour {
     /// Cubic segments (lines are degenerate cubics with handles on the
     /// chord at 1/3 and 2/3) — uniform representation for the smoothing
     /// passes. `is_line[i]` remembers which to emit as LineTo.
-    segs: Vec<[Point; 4]>,
-    is_line: Vec<bool>,
+    pub(super) segs: Vec<[Point; 4]>,
+    pub(super) is_line: Vec<bool>,
     /// Kind of the joint at the START of segment i (= end of segment i-1).
-    joint_kind: Vec<SplitKind>,
+    pub(super) joint_kind: Vec<SplitKind>,
 }
 
 /// Trace one sub-pixel contour into a type-quality BezPath (px space).
-pub fn trace_contour(contour: &SubpixelContour, accuracy: f64) -> BezPath {
+///
+/// `raster` enables the optional raster-loss refinement stage (see the
+/// `rasterfit` module); `None` skips it.
+pub fn trace_contour(
+    contour: &SubpixelContour,
+    accuracy: f64,
+    raster: Option<&super::rasterfit::RasterTarget>,
+) -> BezPath {
     let resampled = resample_closed(&contour.points, SAMPLE_SPACING);
     let n = resampled.len();
     if n < 12 {
@@ -353,12 +360,18 @@ pub fn trace_contour(contour: &SubpixelContour, accuracy: f64) -> BezPath {
         return fit_samples_closed(&sm, accuracy);
     }
 
-    // Stage 4: fit, then stage 5: clean up and harmonize.
+    // Stage 4: fit, then stage 5: clean up and harmonize. The optional
+    // raster refinement runs after G1 alignment (so handle directions are
+    // final) but before G2 harmonization (style keeps the last word).
     let fitted = fit_sections(&sm, &splits, &line_sections, n, accuracy);
     let fitted = merge_collinear_lines(fitted);
     let fitted = collapse_corner_slivers(fitted);
     let fitted = tame_short_cubic_handles(fitted);
     let fitted = smooth_joins(fitted);
+    let fitted = match raster {
+        Some(rt) => super::rasterfit::refine_contour(fitted, rt),
+        None => fitted,
+    };
     let fitted = harmonize(fitted);
     assemble(&fitted)
 }
@@ -1661,7 +1674,7 @@ mod tests {
             })
             .collect();
         let contour = SubpixelContour { points };
-        let path = trace_contour(&contour, 0.5);
+        let path = trace_contour(&contour, 0.5, None);
         let oncurves = path
             .elements()
             .iter()
@@ -1708,7 +1721,7 @@ mod tests {
         }
         arc(r, r, std::f64::consts::PI, &mut points);
         let contour = SubpixelContour { points };
-        let path = trace_contour(&contour, 0.5);
+        let path = trace_contour(&contour, 0.5, None);
         let lines = path
             .elements()
             .iter()

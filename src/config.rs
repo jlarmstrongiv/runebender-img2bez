@@ -82,6 +82,13 @@ pub struct TracingConfig {
     /// is also used automatically when `smooth_only` or `global_fit` is
     /// set, and is a reasonable fallback for 1-bit source images.
     pub legacy_fit: bool,
+    /// If true (default), refine the sub-pixel pipeline's output against
+    /// the source raster: handle lengths are re-optimized on a coverage
+    /// loss and fitter-created curve subdivisions are merged when one
+    /// cubic reproduces the image nearly as well. Structure constraints
+    /// (points at extrema, H/V handles) are preserved. No effect on the
+    /// legacy pipeline.
+    pub refine_raster: bool,
 
     // -- Diagnostics --
     /// Print progress to stderr. Libraries default to `false`;
@@ -120,6 +127,7 @@ impl Default for TracingConfig {
             smooth_only: false,
             global_fit: false,
             legacy_fit: false,
+            refine_raster: true, // raster-loss polish; --no-refine to disable
             verbose: false,
         }
     }

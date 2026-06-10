@@ -19,6 +19,7 @@
 pub mod curve;
 pub mod decompose;
 pub mod polygon;
+pub mod rasterfit;
 pub mod smooth_fit;
 pub mod subpixel;
 pub mod typefit;
@@ -66,11 +67,17 @@ pub fn trace_subpixel(
     let transform =
         Affine::scale(scale) * Affine::translate(Vec2::new(0.0, config.y_offset / scale));
 
+    // Optional raster-loss refinement target (see `rasterfit`).
+    let raster = config
+        .refine_raster
+        .then(|| rasterfit::RasterTarget::new(gray, config.invert));
+    let raster = raster.as_ref();
+
     #[cfg(feature = "parallel")]
     let paths: Vec<BezPath> = contours
         .par_iter()
         .map(|c| {
-            let mut p = typefit::trace_contour(c, accuracy);
+            let mut p = typefit::trace_contour(c, accuracy, raster);
             p.apply_affine(transform);
             p
         })
@@ -80,7 +87,7 @@ pub fn trace_subpixel(
     let paths: Vec<BezPath> = contours
         .iter()
         .map(|c| {
-            let mut p = typefit::trace_contour(c, accuracy);
+            let mut p = typefit::trace_contour(c, accuracy, raster);
             p.apply_affine(transform);
             p
         })
